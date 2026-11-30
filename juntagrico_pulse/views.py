@@ -20,7 +20,7 @@ from juntagrico.models import Member, Subscription
 from juntagrico.util.models import q_isactive
 from juntagrico.util.temporal import get_business_date_range
 
-from .models import CHILD_WEIGHT, Survey, SurveyResult, SurveyResultMember
+from .models import Survey, SurveyResult, SurveyResultMember
 from .forms import SurveyForm, SurveyProductFormSet, SurveyResponseForm
 
 DISTRIBUTION_CAP = 10
@@ -390,25 +390,17 @@ def survey_results(request, survey_id):
         children=Sum('children_eating_product'),
     )
 
-    # per product: people eating it and the coverage, weighted by people (children count CHILD_WEIGHT)
+    # per product: people eating it and the coverage, weighted by people
     submitted = Q(coverages__result__submitted_at__isnull=False)
     # an admin may have left a count empty
     adults = Coalesce(F('coverages__result__people_eating_product'), 0)
     children = Coalesce(F('coverages__result__children_eating_product'), 0)
-    equivalent = adults + children * CHILD_WEIGHT
     products = list(
         survey.products.annotate(
             people=Sum(adults + children, filter=submitted, default=0),
             children=Sum(children, filter=submitted, default=0),
-            equivalent_people=Sum(equivalent, filter=submitted, default=0, output_field=FloatField()),
-            fed_adults=Sum(
-                adults * F('coverages__percent') / 100.0,
-                filter=submitted,
-                default=0,
-                output_field=FloatField(),
-            ),
-            fed_children=Sum(
-                children * F('coverages__percent') / 100.0,
+            fed_people=Sum(
+                (adults + children) * F('coverages__percent') / 100.0,
                 filter=submitted,
                 default=0,
                 output_field=FloatField(),
@@ -416,10 +408,8 @@ def survey_results(request, survey_id):
         )
     )
     for product in products:
-        product.fed_equivalent = product.fed_adults + CHILD_WEIGHT * product.fed_children
-        product.average_percent = (
-            product.fed_equivalent / product.equivalent_people * 100 if product.equivalent_people else None
-        )
+        product.adults = product.people - product.children
+        product.average_percent = product.fed_people / product.people * 100 if product.people else None
 
     counts = {
         row['participation_level']: row['count']
@@ -451,7 +441,6 @@ def survey_results(request, survey_id):
             'participation_summary': participation_summary,
             'people_summary': people_summary,
             'products': products,
-            'child_weight': CHILD_WEIGHT,
             'distribution': distribution,
         },
     )

@@ -3,9 +3,6 @@ from django.db import models
 from django.db.models import Q
 from juntagrico.util.models import q_isactive
 
-# weight of a child (up to 12 years) in the fed-people equivalent
-CHILD_WEIGHT = 0.5
-
 PERCENT_VALIDATORS = [MinValueValidator(5), MaxValueValidator(100), StepValueValidator(5)]
 
 
@@ -134,12 +131,6 @@ class SurveyResult(models.Model):
     @property
     def is_complete(self):
         return self.submitted_at is not None
-
-    @property
-    def people_equivalent(self):
-        if self.people_eating_product is None or self.children_eating_product is None:
-            return None
-        return self.people_eating_product + CHILD_WEIGHT * self.children_eating_product
 
     def products(self):
         """The survey products asked for: those with a bundle of an active part of the subscription."""

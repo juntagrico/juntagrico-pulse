@@ -129,15 +129,10 @@
                         <p class="{% if forloop.last %}mb-0{% else %}mb-2{% endif %}">
                             <strong>{{ product.name }}</strong>:
                             {% if product.average_percent != None %}
-                                Bei <strong>{{ product.people }} Personen</strong>
-                                (davon {{ product.children }} Kinder)
-                                deckt es durchschnittlich <strong>{{ product.average_percent|floatformat:0 }}%</strong>
-                                des Bedarfs zu Hause ab.
-                                Das entspricht <strong>{{ product.fed_adults|floatformat:1 }}</strong>
-                                ernährten Personen über 12 Jahre und
-                                <strong>{{ product.fed_children|floatformat:1 }}</strong> ernährten Kindern,
-                                zusammen <strong>{{ product.fed_equivalent|floatformat:1 }}</strong>
-                                ernährten Personen (Kinder zählen ×{{ child_weight }}).
+                                <strong>{{ product.people }} Personen</strong>
+                                ({{ product.adults }} über 12 Jahre, {{ product.children }} Kinder)
+                                werden zu durchschnittlich <strong>{{ product.average_percent|floatformat:0 }}%</strong>
+                                versorgt.
                             {% else %}
                                 <span class="text-muted">Noch keine Antworten.</span>
                             {% endif %}
