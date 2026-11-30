@@ -376,8 +376,14 @@ def survey_results(request, survey_id):
             people=Sum(adults + children, filter=submitted, default=0),
             children=Sum(children, filter=submitted, default=0),
             equivalent_people=Sum(equivalent, filter=submitted, default=0, output_field=FloatField()),
-            fed_equivalent=Sum(
-                equivalent * F('coverages__percent') / 100.0,
+            fed_adults=Sum(
+                adults * F('coverages__percent') / 100.0,
+                filter=submitted,
+                default=0,
+                output_field=FloatField(),
+            ),
+            fed_children=Sum(
+                children * F('coverages__percent') / 100.0,
                 filter=submitted,
                 default=0,
                 output_field=FloatField(),
@@ -385,6 +391,7 @@ def survey_results(request, survey_id):
         )
     )
     for product in products:
+        product.fed_equivalent = product.fed_adults + CHILD_WEIGHT * product.fed_children
         product.average_percent = (
             product.fed_equivalent / product.equivalent_people * 100 if product.equivalent_people else None
         )

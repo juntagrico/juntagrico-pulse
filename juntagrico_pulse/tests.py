@@ -777,17 +777,21 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         vegetables = products['Gemüse']
         self.assertEqual((vegetables.people, vegetables.children), (5, 2))
         self.assertEqual(vegetables.equivalent_people, 4)  # 2 + 2 * 0.5 + 1
-        self.assertEqual(vegetables.fed_equivalent, 2.5)  # 3 * 50% + 1 * 100%
+        self.assertEqual(vegetables.fed_adults, 2)  # 2 * 50% + 1 * 100%
+        self.assertEqual(vegetables.fed_children, 1)  # 2 * 50%
+        self.assertEqual(vegetables.fed_equivalent, 2.5)  # 2 + 1 * 0.5
         self.assertEqual(vegetables.average_percent, 62.5)
 
         eggs = products['Eier']
         self.assertEqual((eggs.people, eggs.children, eggs.fed_equivalent, eggs.average_percent), (4, 2, 3, 100))
+        self.assertEqual((eggs.fed_adults, eggs.fed_children), (2, 2))
 
         self.assertIsNone(products['Brot'].average_percent)
         text = page_text(response)
         self.assertIn(
             'Gemüse: Bei 5 Personen (davon 2 Kinder) deckt es durchschnittlich 63% des Bedarfs zu Hause ab. '
-            'Das entspricht 2,5 ernährten Personen (Kinder zählen ×0,5).',
+            'Das entspricht 2,0 ernährten Personen über 12 Jahre und 1,0 ernährten Kindern, '
+            'zusammen 2,5 ernährten Personen (Kinder zählen ×0,5).',
             text,
         )
         self.assertIn('Brot: Noch keine Antworten.', text)

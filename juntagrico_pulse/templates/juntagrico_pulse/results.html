@@ -133,7 +133,10 @@
                                 (davon {{ product.children }} Kinder)
                                 deckt es durchschnittlich <strong>{{ product.average_percent|floatformat:0 }}%</strong>
                                 des Bedarfs zu Hause ab.
-                                Das entspricht <strong>{{ product.fed_equivalent|floatformat:1 }}</strong>
+                                Das entspricht <strong>{{ product.fed_adults|floatformat:1 }}</strong>
+                                ernährten Personen über 12 Jahre und
+                                <strong>{{ product.fed_children|floatformat:1 }}</strong> ernährten Kindern,
+                                zusammen <strong>{{ product.fed_equivalent|floatformat:1 }}</strong>
                                 ernährten Personen (Kinder zählen ×{{ child_weight }}).
                             {% else %}
                                 <span class="text-muted">Noch keine Antworten.</span>
