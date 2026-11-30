@@ -30,6 +30,15 @@
             Die Frage erscheint nur für {{ vocabulary.subscription_pl }} mit einem aktiven Bestandteil
             aus einem der gewählten Pakete.
         </p>
+        {% if submitted_count %}
+            <div class="alert alert-warning" role="alert">
+                Es {{ submitted_count|pluralize:"ist,sind" }} bereits {{ submitted_count }}
+                Antwort{{ submitted_count|pluralize:"en" }} eingereicht.
+                Erhalten Antworten durch ein neues Produkt oder zusätzliche Pakete eine neue Frage,
+                werden sie beim Speichern zurückgesetzt und müssen erneut ausgefüllt werden.
+                Die bisherigen Angaben bleiben dabei vorausgefüllt.
+            </div>
+        {% endif %}
         {{ product_formset.management_form }}
         {% if product_formset.non_form_errors %}
             <div class="alert alert-danger" role="alert">{{ product_formset.non_form_errors }}</div>

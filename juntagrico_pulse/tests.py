@@ -393,6 +393,66 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         survey.save()
         self.assertPost(url, data={**survey_data, **self.product_data()}, code=403)
 
+    def test_review_new_product_resets_submitted_results(self):
+        survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
+        vegetables = self.create_product(survey)
+        url = reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
+        survey_data = {'year': 2026, 'introduction': ''}
+        existing = {'id': vegetables.pk, 'name': 'Gemüse', 'bundles': [self.bundle.pk], 'sort_order': 0}
+
+        def result(subscription, submitted=True):
+            result = SurveyResult.objects.create(
+                survey=survey,
+                subscription=subscription,
+                submitted_by=self.member if submitted else None,
+                submitted_at=timezone.now() if submitted else None,
+            )
+            if subscription is not None and submitted:
+                SurveyProductCoverage.objects.create(result=result, product=vegetables, percent=50)
+            return result
+
+        active = result(self.sub)
+        other_active = result(self.canceled_sub)
+        pending = result(self.deactivated_sub, submitted=False)
+        waiting = result(self.sub2)
+        without_subscription = result(None)
+
+        def save(extra):
+            self.client.cookies.pop('messages', None)
+            response = self.assertPost(url, data={**survey_data, **self.product_data([existing], extra=extra)}, code=302)
+            return [m.message for m in get_messages(response.wsgi_request)]
+
+        def submitted():
+            return set(survey.results.filter(submitted_at__isnull=False))
+
+        # admins are warned before saving
+        self.assertIn('Es sind bereits 4 Antworten eingereicht.', page_text(self.assertGet(url)))
+
+        # a product that no result is asked about resets nothing
+        self.assertEqual(save({'name': 'Brot', 'bundles': [self.unused_bundle.pk], 'sort_order': 1}),
+                         ['Änderungen gespeichert!'])
+        self.assertEqual(submitted(), {active, other_active, waiting, without_subscription})
+
+        # a product that submitted results are now asked about resets them, their answers are kept
+        self.assertEqual(save({'name': 'Eier', 'bundles': [self.bundle.pk], 'sort_order': 2}), [
+            'Änderungen gespeichert!',
+            '2 eingereichte Antworten wurden zurückgesetzt, weil neue Fragen zu Produkten dazugekommen sind. '
+            'Sie müssen nach dem Veröffentlichen erneut ausgefüllt werden.',
+        ])
+        self.assertEqual(submitted(), {waiting, without_subscription})
+        active.refresh_from_db()
+        self.assertIsNone(active.submitted_by)
+        self.assertEqual(list(active.product_coverages.values_list('product', 'percent')), [(vegetables.pk, 50)])
+        pending.refresh_from_db()
+        self.assertIsNone(pending.submitted_at)
+
+        # once answered, the result is not reset again
+        eggs = survey.products.get(name='Eier')
+        SurveyProductCoverage.objects.create(result=active, product=eggs, percent=20)
+        SurveyResult.objects.filter(pk=active.pk).update(submitted_at=timezone.now())
+        self.assertEqual(save(None), ['Änderungen gespeichert!'])
+        self.assertIn(active, submitted())
+
     def test_add_survey_member(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
 

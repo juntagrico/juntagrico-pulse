@@ -9,6 +9,7 @@ from django.db.models import Avg, Count, F, FloatField, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http.response import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.defaultfilters import pluralize
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
@@ -29,6 +30,19 @@ def results_asking(results, products):
     """Results whose subscription has an active part of a bundle of any of the products."""
     parts = SubscriptionPart.objects.filter(q_isactive(), type__bundle__survey_products__in=products)
     return results.filter(subscription__parts__in=parts).distinct()
+
+
+def reset_results_with_new_questions(survey):
+    """Reset submitted results that are now asked about a product they haven't answered, so they are asked again."""
+    submitted = survey.results.filter(submitted_at__isnull=False)
+    affected = set()
+    for product in survey.products.all():
+        affected.update(
+            results_asking(submitted, [product])
+            .exclude(product_coverages__product=product)
+            .values_list('pk', flat=True)
+        )
+    return SurveyResult.objects.filter(pk__in=affected).update(submitted_at=None, submitted_by=None)
 
 
 @permission_required('juntagrico_pulse.view_survey')
@@ -122,7 +136,16 @@ def review_survey(request, survey_id):
         with transaction.atomic():
             survey = form.save()
             product_formset.save()
+            reset_count = reset_results_with_new_questions(survey)
         messages.success(request, 'Änderungen gespeichert!')
+        if reset_count:
+            messages.warning(
+                request,
+                f'{reset_count} eingereichte Antwort{pluralize(reset_count, "en")} '
+                f'{pluralize(reset_count, "wurde,wurden")} zurückgesetzt, '
+                'weil neue Fragen zu Produkten dazugekommen sind. '
+                'Sie müssen nach dem Veröffentlichen erneut ausgefüllt werden.',
+            )
         return redirect('juntagrico-pulse:review', survey_id=survey.pk)
 
     results = (
@@ -133,6 +156,7 @@ def review_survey(request, survey_id):
     )
 
     excluded = Member.objects.active().exclude(covered_survey_results__survey=survey)
+    submitted_count = results.filter(submitted_at__isnull=False).count()
 
     # number of results each saved product is asked in, to check the configuration before publishing
     for product_form in product_formset:
@@ -149,6 +173,7 @@ def review_survey(request, survey_id):
             'product_formset': product_formset,
             'results': results,
             'excluded': excluded,
+            'submitted_count': submitted_count,
         },
     )
 
