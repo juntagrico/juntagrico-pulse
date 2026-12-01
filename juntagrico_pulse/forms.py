@@ -112,7 +112,7 @@ class SurveyResponseForm(forms.ModelForm):
         if self.instance.subscription_id is not None:
             participation_level.help_text += (
                 f' Dazu gehören auch Personen ausserhalb {"eures" if plural else "deines"} Haushalts, '
-                f'die über {"euch" if plural else "dich"} mitarbeiten.'
+                f'die {"ihr" if plural else "du"} zu Einsätzen {"mitbringt" if plural else "mitbringst"}.'
             )
 
         if not self.products:

@@ -893,7 +893,7 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         self.assertIn('du erhältst', fields['people_eating_product'].label)
         self.assertIn('Kinder bis und mit 12 Jahren', fields['children_eating_product'].label)
         self.assertIn('das du erhältst?', page_text(response))
-        self.assertIn('ausserhalb deines Haushalts, die über dich', fields['participation_level'].help_text)
+        self.assertIn('ausserhalb deines Haushalts, die du zu Einsätzen mitbringst', fields['participation_level'].help_text)
         self.assertIn('heute (am Tag, an dem du die Umfrage ausfüllst) mindestens 18 Jahre', page_text(response))
 
         SurveyResultMember.objects.create(result=result, member=self.member2)
@@ -906,7 +906,7 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         self.assertIn('inklusive euch', fields['participation_level'].label)
         self.assertIn('aus eurem Haushalt', fields['people_eating_product'].label)
         self.assertIn('das ihr erhaltet?', page_text(response))
-        self.assertIn('ausserhalb eures Haushalts, die über euch', fields['participation_level'].help_text)
+        self.assertIn('ausserhalb eures Haushalts, die ihr zu Einsätzen mitbringt', fields['participation_level'].help_text)
 
     def test_fill_survey_requires_participation_level(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.PUBLISHED)
