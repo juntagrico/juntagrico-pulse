@@ -16,9 +16,20 @@ from django.utils.html import strip_tags
 from juntagrico.config import Config
 from juntagrico.tests import JuntagricoTestCase
 from juntagrico_pulse.admin import SurveyAdmin, SurveyProductInline, SurveyResultAdmin
-from juntagrico_pulse.forms import BaseSurveyProductFormSet, SurveyForm, SurveyProductFormSet, SurveyResponseForm
+from juntagrico_pulse.forms import (
+    BaseSurveyProductFormSet,
+    SurveyForm,
+    SurveyProductFormSet,
+    SurveyResponseForm,
+)
 from juntagrico_pulse.middleware import RequireSurveyCompletionMiddleware
-from juntagrico_pulse.models import Survey, SurveyProduct, SurveyProductCoverage, SurveyResult, SurveyResultMember
+from juntagrico_pulse.models import (
+    Survey,
+    SurveyProduct,
+    SurveyProductCoverage,
+    SurveyResult,
+    SurveyResultMember,
+)
 from juntagrico_pulse.templatetags.juntagrico_pulse.menu import show_pulse_menu
 from juntagrico_pulse.views import get_draft
 
@@ -43,7 +54,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         cls.default_member = cls.member
 
     def create_product(self, survey, name='Gemüse', bundles=None, sort_order=0):
-        product = SurveyProduct.objects.create(survey=survey, name=name, sort_order=sort_order)
+        product = SurveyProduct.objects.create(
+            survey=survey, name=name, sort_order=sort_order
+        )
         product.bundles.set(bundles or [self.bundle])
         return product
 
@@ -93,10 +106,18 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             products=products,
         )
         self.assertFalse(form.is_valid())
-        for field in ('people_eating_product', 'children_eating_product',
-                      self.coverage_key(vegetables), self.coverage_key(eggs)):
-            self.assertEqual(form.errors[field], ['Bitte gib eine Schätzung an.'], field)
-        self.assertEqual([field.label for field in form.coverage_fields()], ['Gemüse', 'Eier'])
+        for field in (
+            'people_eating_product',
+            'children_eating_product',
+            self.coverage_key(vegetables),
+            self.coverage_key(eggs),
+        ):
+            self.assertEqual(
+                form.errors[field], ['Bitte gib eine Schätzung an.'], field
+            )
+        self.assertEqual(
+            [field.label for field in form.coverage_fields()], ['Gemüse', 'Eier']
+        )
 
         valid_data = {
             'participation_level': 3,
@@ -106,26 +127,36 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             self.coverage_key(eggs): 100,
             'comments': 'Great veggies!',
         }
-        form_valid = SurveyResponseForm(data=valid_data, instance=result_sub, products=products)
+        form_valid = SurveyResponseForm(
+            data=valid_data, instance=result_sub, products=products
+        )
         self.assertTrue(form_valid.is_valid(), form_valid.errors)
         saved_result = form_valid.save(commit=True)
         saved_result.refresh_from_db()
         self.assertEqual(saved_result.people_eating_product, 4)
         self.assertEqual(saved_result.children_eating_product, 2)
         self.assertEqual(
-            dict(saved_result.product_coverages.values_list('product__name', 'percent')),
+            dict(
+                saved_result.product_coverages.values_list('product__name', 'percent')
+            ),
             {'Gemüse': 50, 'Eier': 100},
         )
 
         # percent must be a step of the slider
         form_step = SurveyResponseForm(
-            data={**valid_data, self.coverage_key(vegetables): 73}, instance=result_sub, products=products
+            data={**valid_data, self.coverage_key(vegetables): 73},
+            instance=result_sub,
+            products=products,
         )
         self.assertIn(self.coverage_key(vegetables), form_step.errors)
 
         # at least one person must eat the products
         form_nobody = SurveyResponseForm(
-            data={**valid_data, 'people_eating_product': 0, 'children_eating_product': 0},
+            data={
+                **valid_data,
+                'people_eating_product': 0,
+                'children_eating_product': 0,
+            },
             instance=result_sub,
             products=products,
         )
@@ -133,13 +164,17 @@ class JuntagricoPulseTest(JuntagricoTestCase):
 
         # children alone are enough
         form_children = SurveyResponseForm(
-            data={**valid_data, 'people_eating_product': 0}, instance=result_sub, products=products
+            data={**valid_data, 'people_eating_product': 0},
+            instance=result_sub,
+            products=products,
         )
         self.assertTrue(form_children.is_valid(), form_children.errors)
 
         # a product that no longer applies keeps its stored answer
         form_fewer = SurveyResponseForm(
-            data={**valid_data, self.coverage_key(vegetables): 75}, instance=result_sub, products=[vegetables]
+            data={**valid_data, self.coverage_key(vegetables): 75},
+            instance=result_sub,
+            products=[vegetables],
         )
         self.assertTrue(form_fewer.is_valid(), form_fewer.errors)
         form_fewer.save()
@@ -151,8 +186,12 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         # Form without subscription
         result_no_sub = SurveyResult.objects.create(survey=survey)
         form_no_sub = SurveyResponseForm(
-            data={'participation_level': 1, 'people_eating_product': 4, self.coverage_key(vegetables): 50,
-                  'comments': 'No sub'},
+            data={
+                'participation_level': 1,
+                'people_eating_product': 4,
+                self.coverage_key(vegetables): 50,
+                'comments': 'No sub',
+            },
             instance=result_no_sub,
             products=result_no_sub.products(),
         )
@@ -167,7 +206,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
     def test_result_products(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.PUBLISHED)
         vegetables = self.create_product(survey)
-        bread = self.create_product(survey, 'Brot', bundles=[self.unused_bundle], sort_order=1)
+        bread = self.create_product(
+            survey, 'Brot', bundles=[self.unused_bundle], sort_order=1
+        )
         other_survey = Survey.objects.create(year=2025, status=Survey.Status.CLOSED)
         self.create_product(other_survey)
 
@@ -178,21 +219,30 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         # parts of all selected bundles count
         today = datetime.date.today()
         bread_type = self.create_sub_type(self.unused_bundle)
-        both = self.create_sub(self.depot, [self.sub_type, bread_type], today - datetime.timedelta(10))
+        both = self.create_sub(
+            self.depot, [self.sub_type, bread_type], today - datetime.timedelta(10)
+        )
         result_both = SurveyResult.objects.create(survey=survey, subscription=both)
         self.assertEqual(list(result_both.products()), [vegetables, bread])
 
         # parts that aren't active (yet or anymore) don't count
         deactivated = self.create_sub(
-            self.depot, bread_type, today - datetime.timedelta(10), deactivation_date=today - datetime.timedelta(1)
+            self.depot,
+            bread_type,
+            today - datetime.timedelta(10),
+            deactivation_date=today - datetime.timedelta(1),
         )
-        result_deactivated = SurveyResult.objects.create(survey=survey, subscription=deactivated)
+        result_deactivated = SurveyResult.objects.create(
+            survey=survey, subscription=deactivated
+        )
         self.assertEqual(list(result_deactivated.products()), [])
         waiting = SurveyResult.objects.create(survey=survey, subscription=self.sub2)
         self.assertEqual(list(waiting.products()), [])
 
         # no products without a subscription
-        self.assertEqual(list(SurveyResult.objects.create(survey=survey).products()), [])
+        self.assertEqual(
+            list(SurveyResult.objects.create(survey=survey).products()), []
+        )
 
     def test_overview_template(self):
         Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
@@ -227,14 +277,10 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         )
         self.assertEqual(survey.introduction, 'Welcome to survey 2026')
         self.assertTrue(
-            SurveyResult.objects.filter(
-                survey=survey, subscription=self.sub
-            ).exists()
+            SurveyResult.objects.filter(survey=survey, subscription=self.sub).exists()
         )
         self.assertTrue(
-            SurveyResult.objects.filter(
-                survey=survey, subscription=self.sub2
-            ).exists()
+            SurveyResult.objects.filter(survey=survey, subscription=self.sub2).exists()
         )
         self.assertTrue(
             SurveyResult.objects.filter(
@@ -263,8 +309,52 @@ class JuntagricoPulseTest(JuntagricoTestCase):
 
     def test_review_template(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
-        self.assertGet(
+        SurveyResult.objects.create_with_members(survey, [self.member2])
+        response = self.assertGet(
             reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
+        )
+        self.assertContains(response, f'data-member-id="{self.member2.pk}"')
+        self.assertContains(response, 'id_action_button(')
+        self.assertContains(response, "'.survey-member-id', 'member_ids'")
+        self.assertContains(response, "'Hinzufügen',")
+        self.assertContains(response, "'.excluded-survey-member-id', 'member_ids'")
+        self.assertContains(response, 'class="d-none excluded-survey-member-id"')
+        self.assertContains(response, 'datatable.button().add(2, id_action_button(')
+        self.assertContains(response, 'datatable2.button().add(2, id_action_button(')
+        response_content = response.content.decode()
+        self.assertLess(
+            response_content.index(
+                'let datatable2 = $("#filter-table-2").DataTable(config);'
+            ),
+            response_content.index(
+                'let datatable = $("#filter-table").DataTable(config);'
+            ),
+        )
+        self.assertLess(
+            response_content.index(
+                'let datatable = $("#filter-table").DataTable(config);'
+            ),
+            response_content.index('datatable.button().add(2, id_action_button('),
+        )
+        self.assertLess(
+            response_content.index(
+                'let datatable2 = $("#filter-table-2").DataTable(config);'
+            ),
+            response_content.index('datatable2.button().add(2, id_action_button('),
+        )
+        remove_button_add = response_content.index(
+            'datatable.button().add(2, id_action_button('
+        )
+        self.assertLess(
+            remove_button_add,
+            response_content.index('datatable.draw();', remove_button_add),
+        )
+        add_button_add = response_content.index(
+            'datatable2.button().add(2, id_action_button('
+        )
+        self.assertLess(
+            add_button_add,
+            response_content.index('datatable2.draw();', add_button_add),
         )
 
     @staticmethod
@@ -272,7 +362,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         # POST data of the products formset on the review page, with an empty extra form
         data = {
             'products-TOTAL_FORMS': len(products) + 1,
-            'products-INITIAL_FORMS': sum(1 for product in products if product.get('id')),
+            'products-INITIAL_FORMS': sum(
+                1 for product in products if product.get('id')
+            ),
             'products-MIN_NUM_FORMS': 0,
             'products-MAX_NUM_FORMS': 1000,
         }
@@ -309,22 +401,40 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         # the product errors are shown together with the survey errors
         response_both = self.assertPost(
             url,
-            data={'year': 1990, **self.product_data(extra={'name': 'Eier', 'sort_order': 0})},
+            data={
+                'year': 1990,
+                **self.product_data(extra={'name': 'Eier', 'sort_order': 0}),
+            },
             code=200,
         )
         self.assertIn('year', response_both.context['form'].errors)
-        self.assertIn('bundles', response_both.context['product_formset'].forms[0].errors)
+        self.assertIn(
+            'bundles', response_both.context['product_formset'].forms[0].errors
+        )
 
     def test_review_products(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
-        SurveyResult.objects.create_with_members(survey, [self.member2], subscription=self.sub)
+        SurveyResult.objects.create_with_members(
+            survey, [self.member2], subscription=self.sub
+        )
         url = reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
         survey_data = {'year': 2026, 'introduction': ''}
 
         # add a product
-        self.assertPost(url, data={**survey_data, **self.product_data(
-            extra={'name': 'Gemüse', 'bundles': [self.bundle.pk], 'sort_order': 0},
-        )}, code=302)
+        self.assertPost(
+            url,
+            data={
+                **survey_data,
+                **self.product_data(
+                    extra={
+                        'name': 'Gemüse',
+                        'bundles': [self.bundle.pk],
+                        'sort_order': 0,
+                    },
+                ),
+            },
+            code=302,
+        )
         vegetables = survey.products.get()
         self.assertEqual(vegetables.name, 'Gemüse')
         self.assertEqual(list(vegetables.bundles.all()), [self.bundle])
@@ -333,7 +443,10 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         self.create_product(survey, 'Brot', bundles=[self.unused_bundle], sort_order=1)
         response = self.assertGet(url)
         self.assertEqual(
-            [getattr(form, 'result_count', None) for form in response.context['product_formset']],
+            [
+                getattr(form, 'result_count', None)
+                for form in response.context['product_formset']
+            ],
             [1, 0, None],
         )
         self.assertIn('Wird bei 1 Antwort gefragt.', page_text(response))
@@ -341,25 +454,69 @@ class JuntagricoPulseTest(JuntagricoTestCase):
 
         # edit one, delete the other
         bread = survey.products.get(name='Brot')
-        self.assertPost(url, data={**survey_data, **self.product_data([
-            {'id': vegetables.pk, 'name': 'Gemüse & Kräuter', 'bundles': [self.bundle.pk, self.unused_bundle.pk],
-             'sort_order': 0},
-            {'id': bread.pk, 'name': 'Brot', 'bundles': [self.unused_bundle.pk], 'sort_order': 1, 'DELETE': 'on'},
-        ])}, code=302)
+        self.assertPost(
+            url,
+            data={
+                **survey_data,
+                **self.product_data([
+                    {
+                        'id': vegetables.pk,
+                        'name': 'Gemüse & Kräuter',
+                        'bundles': [self.bundle.pk, self.unused_bundle.pk],
+                        'sort_order': 0,
+                    },
+                    {
+                        'id': bread.pk,
+                        'name': 'Brot',
+                        'bundles': [self.unused_bundle.pk],
+                        'sort_order': 1,
+                        'DELETE': 'on',
+                    },
+                ]),
+            },
+            code=302,
+        )
         vegetables.refresh_from_db()
         self.assertEqual(vegetables.name, 'Gemüse & Kräuter')
         self.assertEqual(vegetables.bundles.count(), 2)
         self.assertEqual(list(survey.products.all()), [vegetables])
 
         # a product needs a bundle and a unique name; nothing is saved then
-        existing = {'id': vegetables.pk, 'name': 'Gemüse & Kräuter', 'bundles': [self.bundle.pk], 'sort_order': 0}
-        response = self.assertPost(url, data={**survey_data, 'year': 2027, **self.product_data(
-            [existing], extra={'name': 'Eier', 'sort_order': 0},
-        )}, code=200)
+        existing = {
+            'id': vegetables.pk,
+            'name': 'Gemüse & Kräuter',
+            'bundles': [self.bundle.pk],
+            'sort_order': 0,
+        }
+        response = self.assertPost(
+            url,
+            data={
+                **survey_data,
+                'year': 2027,
+                **self.product_data(
+                    [existing],
+                    extra={'name': 'Eier', 'sort_order': 0},
+                ),
+            },
+            code=200,
+        )
         self.assertIn('bundles', response.context['product_formset'].forms[1].errors)
-        response = self.assertPost(url, data={**survey_data, 'year': 2027, **self.product_data(
-            [existing], extra={'name': 'Gemüse & Kräuter', 'bundles': [self.bundle.pk], 'sort_order': 1},
-        )}, code=200)
+        response = self.assertPost(
+            url,
+            data={
+                **survey_data,
+                'year': 2027,
+                **self.product_data(
+                    [existing],
+                    extra={
+                        'name': 'Gemüse & Kräuter',
+                        'bundles': [self.bundle.pk],
+                        'sort_order': 1,
+                    },
+                ),
+            },
+            code=200,
+        )
         self.assertTrue(response.context['product_formset'].non_form_errors())
         survey.refresh_from_db()
         self.assertEqual(survey.year, 2026)
@@ -367,21 +524,46 @@ class JuntagricoPulseTest(JuntagricoTestCase):
 
         # products with answers (from before the survey went back to draft) keep their bundles and can't be deleted
         result = survey.results.get()
-        SurveyProductCoverage.objects.create(result=result, product=vegetables, percent=50)
+        SurveyProductCoverage.objects.create(
+            result=result, product=vegetables, percent=50
+        )
         saved = {**existing, 'bundles': [self.bundle.pk, self.unused_bundle.pk]}
-        response = self.assertPost(url, data={**survey_data, **self.product_data([existing])}, code=200)
+        response = self.assertPost(
+            url, data={**survey_data, **self.product_data([existing])}, code=200
+        )
         self.assertIn('bundles', response.context['product_formset'].forms[0].errors)
         # also reported together with errors of other products
-        response = self.assertPost(url, data={**survey_data, **self.product_data([
-            {**saved, 'DELETE': 'on'},
-        ], extra={'name': 'Eier', 'sort_order': 0})}, code=200)
-        self.assertIn('hat bereits Antworten', str(response.context['product_formset'].non_form_errors()))
+        response = self.assertPost(
+            url,
+            data={
+                **survey_data,
+                **self.product_data(
+                    [
+                        {**saved, 'DELETE': 'on'},
+                    ],
+                    extra={'name': 'Eier', 'sort_order': 0},
+                ),
+            },
+            code=200,
+        )
+        self.assertIn(
+            'hat bereits Antworten',
+            str(response.context['product_formset'].non_form_errors()),
+        )
         self.assertIn('bundles', response.context['product_formset'].forms[1].errors)
         # the heading keeps the saved year when the input is rejected
-        response = self.assertPost(url, data={**survey_data, 'year': 1990, **self.product_data([saved])}, code=200)
+        response = self.assertPost(
+            url,
+            data={**survey_data, 'year': 1990, **self.product_data([saved])},
+            code=200,
+        )
         self.assertIn('Umfrage 2026 überprüfen', page_text(response))
         # the name can still be changed
-        self.assertPost(url, data={**survey_data, **self.product_data([{**saved, 'name': 'Gemüse'}])}, code=302)
+        self.assertPost(
+            url,
+            data={**survey_data, **self.product_data([{**saved, 'name': 'Gemüse'}])},
+            code=302,
+        )
         vegetables.refresh_from_db()
         self.assertEqual(vegetables.name, 'Gemüse')
         self.assertEqual(vegetables.bundles.count(), 2)
@@ -396,7 +578,12 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         vegetables = self.create_product(survey)
         url = reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
         survey_data = {'year': 2026, 'introduction': ''}
-        existing = {'id': vegetables.pk, 'name': 'Gemüse', 'bundles': [self.bundle.pk], 'sort_order': 0}
+        existing = {
+            'id': vegetables.pk,
+            'name': 'Gemüse',
+            'bundles': [self.bundle.pk],
+            'sort_order': 0,
+        }
 
         def result(subscription, submitted=True):
             result = SurveyResult.objects.create(
@@ -406,7 +593,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
                 submitted_at=timezone.now() if submitted else None,
             )
             if subscription is not None and submitted:
-                SurveyProductCoverage.objects.create(result=result, product=vegetables, percent=50)
+                SurveyProductCoverage.objects.create(
+                    result=result, product=vegetables, percent=50
+                )
             return result
 
         active = result(self.sub)
@@ -417,30 +606,46 @@ class JuntagricoPulseTest(JuntagricoTestCase):
 
         def save(extra):
             self.client.cookies.pop('messages', None)
-            response = self.assertPost(url, data={**survey_data, **self.product_data([existing], extra=extra)}, code=302)
+            response = self.assertPost(
+                url,
+                data={**survey_data, **self.product_data([existing], extra=extra)},
+                code=302,
+            )
             return [m.message for m in get_messages(response.wsgi_request)]
 
         def submitted():
             return set(survey.results.filter(submitted_at__isnull=False))
 
         # admins are warned before saving
-        self.assertIn('Es sind bereits 4 Antworten eingereicht.', page_text(self.assertGet(url)))
+        self.assertIn(
+            'Es sind bereits 4 Antworten eingereicht.', page_text(self.assertGet(url))
+        )
 
         # a product that no result is asked about resets nothing
-        self.assertEqual(save({'name': 'Brot', 'bundles': [self.unused_bundle.pk], 'sort_order': 1}),
-                         ['Änderungen gespeichert!'])
-        self.assertEqual(submitted(), {active, other_active, waiting, without_subscription})
+        self.assertEqual(
+            save({'name': 'Brot', 'bundles': [self.unused_bundle.pk], 'sort_order': 1}),
+            ['Änderungen gespeichert!'],
+        )
+        self.assertEqual(
+            submitted(), {active, other_active, waiting, without_subscription}
+        )
 
         # a product that submitted results are now asked about resets them, their answers are kept
-        self.assertEqual(save({'name': 'Eier', 'bundles': [self.bundle.pk], 'sort_order': 2}), [
-            'Änderungen gespeichert!',
-            '2 eingereichte Antworten wurden zurückgesetzt, weil neue Fragen zu Produkten dazugekommen sind. '
-            'Sie müssen nach dem Veröffentlichen erneut ausgefüllt werden.',
-        ])
+        self.assertEqual(
+            save({'name': 'Eier', 'bundles': [self.bundle.pk], 'sort_order': 2}),
+            [
+                'Änderungen gespeichert!',
+                '2 eingereichte Antworten wurden zurückgesetzt, weil neue Fragen zu Produkten dazugekommen sind. '
+                'Sie müssen nach dem Veröffentlichen erneut ausgefüllt werden.',
+            ],
+        )
         self.assertEqual(submitted(), {waiting, without_subscription})
         active.refresh_from_db()
         self.assertIsNone(active.submitted_by)
-        self.assertEqual(list(active.product_coverages.values_list('product', 'percent')), [(vegetables.pk, 50)])
+        self.assertEqual(
+            list(active.product_coverages.values_list('product', 'percent')),
+            [(vegetables.pk, 50)],
+        )
         pending.refresh_from_db()
         self.assertIsNone(pending.submitted_at)
 
@@ -493,6 +698,52 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             SurveyResult.objects.filter(survey=survey, subscription=self.sub).exists()
         )
 
+    def test_add_selected_survey_members(self):
+        survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
+        existing_result = SurveyResult.objects.create_with_members(
+            survey, [self.member]
+        )
+        other_survey = Survey.objects.create(year=2027, status=Survey.Status.DRAFT)
+        other_result = SurveyResult.objects.create_with_members(
+            other_survey, [self.member3]
+        )
+
+        url = reverse(
+            'juntagrico-pulse:add_selected_members',
+            kwargs={'survey_id': survey.pk},
+        )
+        response = self.assertPost(
+            url,
+            data={
+                'member_ids': (
+                    f'{self.member.pk}_{self.member2.pk}_{self.member4.pk}_'
+                    f'{self.inactive_member.pk}'
+                ),
+            },
+            code=302,
+        )
+
+        self.assertRedirects(
+            response,
+            reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk}),
+        )
+        self.assertEqual(
+            set(
+                SurveyResultMember.objects.filter(result__survey=survey).values_list(
+                    'member_id', flat=True
+                )
+            ),
+            {self.member.pk, self.member2.pk, self.member4.pk},
+        )
+        self.assertTrue(SurveyResult.objects.filter(pk=existing_result.pk).exists())
+        self.assertTrue(
+            SurveyResult.objects.filter(
+                survey=survey, member_links__member=self.member4
+            ).exists()
+        )
+        self.assertTrue(SurveyResult.objects.filter(pk=other_result.pk).exists())
+        self.assertEqual(other_result.members.count(), 1)
+
     def test_remove_survey_member(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
         result = SurveyResult.objects.create_with_members(
@@ -532,6 +783,45 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         self.assertPost(url_last, code=302)
         self.assertFalse(SurveyResult.objects.filter(pk=result.pk).exists())
 
+    def test_remove_selected_survey_members(self):
+        survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
+        result_with_remaining_member = SurveyResult.objects.create_with_members(
+            survey, [self.member, self.member2]
+        )
+        result_with_only_selected_member = SurveyResult.objects.create_with_members(
+            survey, [self.member4]
+        )
+        other_survey = Survey.objects.create(year=2027, status=Survey.Status.DRAFT)
+        other_result = SurveyResult.objects.create_with_members(
+            other_survey, [self.member3]
+        )
+
+        url = reverse(
+            'juntagrico-pulse:remove_selected_members',
+            kwargs={'survey_id': survey.pk},
+        )
+        response = self.assertPost(
+            url,
+            data={'member_ids': f'{self.member2.pk}_{self.member4.pk}'},
+            code=302,
+        )
+
+        self.assertRedirects(
+            response,
+            reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk}),
+        )
+        self.assertTrue(
+            SurveyResult.objects.filter(pk=result_with_remaining_member.pk).exists()
+        )
+        self.assertEqual(
+            list(result_with_remaining_member.members.all()), [self.member]
+        )
+        self.assertFalse(
+            SurveyResult.objects.filter(pk=result_with_only_selected_member.pk).exists()
+        )
+        self.assertTrue(SurveyResult.objects.filter(pk=other_result.pk).exists())
+        self.assertTrue(other_result.members.filter(pk=self.member3.pk).exists())
+
     def test_publish_empty_survey(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
         result = self.assertPost(
@@ -556,13 +846,20 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         survey.refresh_from_db()
         self.assertEqual(survey.status, Survey.Status.PUBLISHED)
         warning = 'Es werden keine Fragen zum Versorgungsgrad gestellt, weil kein Produkt zu einem aktiven Bestandteil passt.'
-        self.assertEqual([m.message for m in get_messages(result.wsgi_request)], [warning])
+        self.assertEqual(
+            [m.message for m in get_messages(result.wsgi_request)], [warning]
+        )
 
         def republish():
             survey.status = Survey.Status.DRAFT
             survey.save()
-            self.client.cookies.pop('messages', None)  # drop the unread messages of the previous publish
-            response = self.assertPost(reverse('juntagrico-pulse:publish', kwargs={'survey_id': survey.pk}), code=302)
+            self.client.cookies.pop(
+                'messages', None
+            )  # drop the unread messages of the previous publish
+            response = self.assertPost(
+                reverse('juntagrico-pulse:publish', kwargs={'survey_id': survey.pk}),
+                code=302,
+            )
             return [m.message for m in get_messages(response.wsgi_request)]
 
         # a product that no result is asked about warns as well
@@ -631,7 +928,10 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         # one slider per product of the subscription's bundles
         self.assertEqual(response.context['products'], [vegetables, eggs])
         self.assertContains(response, 'custom-range pulse-coverage-slider', count=2)
-        self.assertIn('Für diese Personen: Wie viel von dem, was zu Hause gegessen wird', page_text(response))
+        self.assertIn(
+            'Für diese Personen: Wie viel von dem, was zu Hause gegessen wird',
+            page_text(response),
+        )
         self.assertNotIn('Brot', page_text(response))
 
         # the sliders have no value until answered, so the page can tell they are untouched
@@ -649,22 +949,36 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             code=200,
         )
         for field in ('people_eating_product', 'children_eating_product', veg, egg):
-            self.assertFormError(response_invalid.context['form'], field, 'Bitte gib eine Schätzung an.')
+            self.assertFormError(
+                response_invalid.context['form'], field, 'Bitte gib eine Schätzung an.'
+            )
         self.assertNotIn('value=', response_invalid.context['form'][veg].as_widget())
 
         # a POST without a percent at all is rejected the same way
         response_missing = self.assertPost(
             fill_url,
-            data={'participation_level': 1, 'people_eating_product': 3, 'children_eating_product': 0, veg: 50},
+            data={
+                'participation_level': 1,
+                'people_eating_product': 3,
+                'children_eating_product': 0,
+                veg: 50,
+            },
             code=200,
         )
-        self.assertFormError(response_missing.context['form'], egg, 'Bitte gib eine Schätzung an.')
+        self.assertFormError(
+            response_missing.context['form'], egg, 'Bitte gib eine Schätzung an.'
+        )
 
         # POST with implausibly large numbers -> form errors
         response_too_large = self.assertPost(
             fill_url,
-            data={'participation_level': 1000, 'people_eating_product': 1000, 'children_eating_product': 1000,
-                  veg: 70, egg: 50},
+            data={
+                'participation_level': 1000,
+                'people_eating_product': 1000,
+                'children_eating_product': 1000,
+                veg: 70,
+                egg: 50,
+            },
             code=200,
         )
         form = response_too_large.context['form']
@@ -682,7 +996,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             egg: 25,
             'comments': 'All good',
         }
-        response_valid = self.assertPost(f'{fill_url}?next=/my/profile', data=valid_data, code=302)
+        response_valid = self.assertPost(
+            f'{fill_url}?next=/my/profile', data=valid_data, code=302
+        )
         self.assertRedirects(response_valid, '/my/profile')
         result.refresh_from_db()
         self.assertTrue(result.is_complete)
@@ -721,7 +1037,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
 
         # with and without a subscription: no product of the survey applies
         for subscription in (self.sub, None):
-            result = SurveyResult.objects.create_with_members(survey, [self.member], subscription=subscription)
+            result = SurveyResult.objects.create_with_members(
+                survey, [self.member], subscription=subscription
+            )
 
             response = self.assertGet(fill_url)
             self.assertNotContains(response, 'Versorgungsgrad')
@@ -729,8 +1047,13 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             response_post = self.assertPost(
                 fill_url,
                 # estimates are ignored without products
-                data={'participation_level': 5, 'people_eating_product': 4, 'children_eating_product': 1,
-                      self.coverage_key(product): 50, 'comments': 'No products'},
+                data={
+                    'participation_level': 5,
+                    'people_eating_product': 4,
+                    'children_eating_product': 1,
+                    self.coverage_key(product): 50,
+                    'comments': 'No products',
+                },
                 code=302,
             )
             self.assertRedirects(response_post, reverse('home'))
@@ -743,12 +1066,18 @@ class JuntagricoPulseTest(JuntagricoTestCase):
 
         # answers from when a product still applied (e.g. before the part ended) are kept on resubmit
         result = SurveyResult.objects.create_with_members(
-            survey, [self.member], subscription=self.sub, people_eating_product=3, children_eating_product=1,
+            survey,
+            [self.member],
+            subscription=self.sub,
+            people_eating_product=3,
+            children_eating_product=1,
         )
         SurveyProductCoverage.objects.create(result=result, product=product, percent=50)
         self.assertPost(fill_url, data={'participation_level': 2}, code=302)
         result.refresh_from_db()
-        self.assertEqual((result.participation_level, result.people_eating_product), (2, 3))
+        self.assertEqual(
+            (result.participation_level, result.people_eating_product), (2, 3)
+        )
         self.assertEqual(result.children_eating_product, 1)
         self.assertEqual(result.product_coverages.get().percent, 50)
 
@@ -819,7 +1148,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
                 submitted_at=timezone.now() if submitted else None,
             )
             for product, percent in coverages.items():
-                SurveyProductCoverage.objects.create(result=result, product=product, percent=percent)
+                SurveyProductCoverage.objects.create(
+                    result=result, product=product, percent=percent
+                )
 
         # 2 adults + 2 children at 50% and 1 adult at 100%
         answer(self.sub, 2, 2, {vegetables: 50, eggs: 100})
@@ -827,33 +1158,49 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         # unsubmitted answers don't count
         answer(self.sub3, 10, 10, {vegetables: 5, eggs: 5}, submitted=False)
 
-        response = self.assertGet(reverse('juntagrico-pulse:results', kwargs={'survey_id': survey.pk}))
-        self.assertEqual(response.context['people_summary'], {'adults': 3, 'children': 2})
+        response = self.assertGet(
+            reverse('juntagrico-pulse:results', kwargs={'survey_id': survey.pk})
+        )
+        self.assertEqual(
+            response.context['people_summary'], {'adults': 3, 'children': 2}
+        )
         products = {product.name: product for product in response.context['products']}
         self.assertEqual(list(products), ['Gemüse', 'Eier', 'Brot'])
 
         vegetables = products['Gemüse']
-        self.assertEqual((vegetables.people, vegetables.adults, vegetables.children), (5, 3, 2))
+        self.assertEqual(
+            (vegetables.people, vegetables.adults, vegetables.children), (5, 3, 2)
+        )
         self.assertEqual(vegetables.fed_people, 3)  # 4 * 50% + 1 * 100%
         self.assertEqual(vegetables.average_percent, 60)
 
         eggs = products['Eier']
-        self.assertEqual((eggs.people, eggs.adults, eggs.children, eggs.average_percent), (4, 2, 2, 100))
+        self.assertEqual(
+            (eggs.people, eggs.adults, eggs.children, eggs.average_percent),
+            (4, 2, 2, 100),
+        )
 
         self.assertIsNone(products['Brot'].average_percent)
         text = page_text(response)
-        self.assertIn('Gemüse: 5 Personen (3 über 12 Jahre, 2 Kinder) werden zu durchschnittlich 60% versorgt.', text)
+        self.assertIn(
+            'Gemüse: 5 Personen (3 über 12 Jahre, 2 Kinder) werden zu durchschnittlich 60% versorgt.',
+            text,
+        )
         self.assertIn('Brot: Noch keine Antworten.', text)
 
     def test_survey_results_totals(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.PUBLISHED)
-        SurveyResult.objects.create(survey=survey, subscription=self.sub, submitted_at=timezone.now())
+        SurveyResult.objects.create(
+            survey=survey, subscription=self.sub, submitted_at=timezone.now()
+        )
         SurveyResult.objects.create(survey=survey, subscription=self.sub2)
         SurveyResult.objects.create(survey=survey, submitted_at=timezone.now())
         SurveyResult.objects.create(survey=survey)
         SurveyResult.objects.create(survey=survey)
 
-        response = self.assertGet(reverse('juntagrico-pulse:results', kwargs={'survey_id': survey.pk}))
+        response = self.assertGet(
+            reverse('juntagrico-pulse:results', kwargs={'survey_id': survey.pk})
+        )
         stats = response.context['stats']
         self.assertEqual(stats['completed'], 2)
         self.assertEqual(stats['pending'], 3)
@@ -863,18 +1210,28 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         current_year = datetime.date.today().year
         for year, started, ended, text in (
             (2000, True, True, 'begann und am 31. Dezember 2000 endete.'),
-            (current_year, True, False, f'begann und am 31. Dezember {current_year} endet.'),
+            (
+                current_year,
+                True,
+                False,
+                f'begann und am 31. Dezember {current_year} endet.',
+            ),
             (2999, False, False, 'beginnt und am 31. Dezember 2999 endet.'),
         ):
             survey = Survey.objects.create(year=year, status=Survey.Status.PUBLISHED)
             SurveyResult.objects.create_with_members(survey, [self.member])
 
-            response = self.assertGet(reverse('juntagrico-pulse:fill', kwargs={'survey_id': survey.pk}))
+            response = self.assertGet(
+                reverse('juntagrico-pulse:fill', kwargs={'survey_id': survey.pk})
+            )
             self.assertEqual(response.context['season_started'], started, year)
             self.assertEqual(response.context['season_ended'], ended, year)
             self.assertIn(text, page_text(response))
             self.assertEqual(
-                'planen es' in response.context['form'].fields['participation_level'].label, not ended, year
+                'planen es'
+                in response.context['form'].fields['participation_level'].label,
+                not ended,
+                year,
             )
             survey.delete()
 
@@ -883,18 +1240,31 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         self.create_product(survey)
         fill_url = reverse('juntagrico-pulse:fill', kwargs={'survey_id': survey.pk})
 
-        result = SurveyResult.objects.create_with_members(survey, [self.member], subscription=self.sub)
+        result = SurveyResult.objects.create_with_members(
+            survey, [self.member], subscription=self.sub
+        )
         response = self.assertGet(fill_url)
         fields = response.context['form'].fields
         self.assertFalse(response.context['plural'])
         self.assertNotIn('folgende Personen', page_text(response))
         self.assertIn('inklusive dir', fields['participation_level'].label)
-        self.assertIn('älter als 12 Jahre aus deinem Haushalt', fields['people_eating_product'].label)
+        self.assertIn(
+            'älter als 12 Jahre aus deinem Haushalt',
+            fields['people_eating_product'].label,
+        )
         self.assertIn('du erhältst', fields['people_eating_product'].label)
-        self.assertIn('Kinder bis und mit 12 Jahren', fields['children_eating_product'].label)
+        self.assertIn(
+            'Kinder bis und mit 12 Jahren', fields['children_eating_product'].label
+        )
         self.assertIn('das du erhältst?', page_text(response))
-        self.assertIn('ausserhalb deines Haushalts, die du zu Einsätzen mitbringst', fields['participation_level'].help_text)
-        self.assertIn('heute (am Tag, an dem du die Umfrage ausfüllst) mindestens 18 Jahre', page_text(response))
+        self.assertIn(
+            'ausserhalb deines Haushalts, die du zu Einsätzen mitbringst',
+            fields['participation_level'].help_text,
+        )
+        self.assertIn(
+            'heute (am Tag, an dem du die Umfrage ausfüllst) mindestens 18 Jahre',
+            page_text(response),
+        )
 
         SurveyResultMember.objects.create(result=result, member=self.member2)
         response = self.assertGet(fill_url)
@@ -906,7 +1276,10 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         self.assertIn('inklusive euch', fields['participation_level'].label)
         self.assertIn('aus eurem Haushalt', fields['people_eating_product'].label)
         self.assertIn('das ihr erhaltet?', page_text(response))
-        self.assertIn('ausserhalb eures Haushalts, die ihr zu Einsätzen mitbringt', fields['participation_level'].help_text)
+        self.assertIn(
+            'ausserhalb eures Haushalts, die ihr zu Einsätzen mitbringt',
+            fields['participation_level'].help_text,
+        )
 
     def test_fill_survey_requires_participation_level(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.PUBLISHED)
@@ -926,40 +1299,64 @@ class JuntagricoPulseTest(JuntagricoTestCase):
 
     def test_survey_results_distribution_ignores_unsubmitted(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.PUBLISHED)
-        SurveyResult.objects.create(survey=survey, participation_level=2, submitted_at=timezone.now())
+        SurveyResult.objects.create(
+            survey=survey, participation_level=2, submitted_at=timezone.now()
+        )
         SurveyResult.objects.create(survey=survey, participation_level=5)
 
-        response = self.assertGet(reverse('juntagrico-pulse:results', kwargs={'survey_id': survey.pk}))
+        response = self.assertGet(
+            reverse('juntagrico-pulse:results', kwargs={'survey_id': survey.pk})
+        )
         distribution = response.context['distribution']
-        self.assertEqual([row['participation_level'] for row in distribution], [0, 1, 2])
+        self.assertEqual(
+            [row['participation_level'] for row in distribution], [0, 1, 2]
+        )
         self.assertEqual(distribution[2]['count'], 1)
 
     def test_survey_results_distribution_groups_large_levels(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.PUBLISHED)
         for level in (2, 12, 999):
-            SurveyResult.objects.create(survey=survey, participation_level=level, submitted_at=timezone.now())
+            SurveyResult.objects.create(
+                survey=survey, participation_level=level, submitted_at=timezone.now()
+            )
 
-        response = self.assertGet(reverse('juntagrico-pulse:results', kwargs={'survey_id': survey.pk}))
+        response = self.assertGet(
+            reverse('juntagrico-pulse:results', kwargs={'survey_id': survey.pk})
+        )
         distribution = response.context['distribution']
-        self.assertEqual([row['participation_level'] for row in distribution], [*range(10), '10+'])
+        self.assertEqual(
+            [row['participation_level'] for row in distribution], [*range(10), '10+']
+        )
         self.assertEqual(distribution[-1]['count'], 2)
 
     def test_individual_results_show_zero_answers(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.PUBLISHED)
-        result = SurveyResult.objects.create_with_members(survey, [self.member], subscription=self.sub)
+        result = SurveyResult.objects.create_with_members(
+            survey, [self.member], subscription=self.sub
+        )
         result.submitted_at = timezone.now()
         result.participation_level = 0
         result.people_eating_product = 0
         result.children_eating_product = 1
         result.save()
-        SurveyProductCoverage.objects.create(result=result, product=self.create_product(survey), percent=50)
         SurveyProductCoverage.objects.create(
-            result=result, product=self.create_product(survey, 'Eier', sort_order=1), percent=100
+            result=result, product=self.create_product(survey), percent=50
+        )
+        SurveyProductCoverage.objects.create(
+            result=result,
+            product=self.create_product(survey, 'Eier', sort_order=1),
+            percent=100,
         )
 
-        response = self.assertGet(reverse('juntagrico-pulse:results-individual', kwargs={'survey_id': survey.pk}))
+        response = self.assertGet(
+            reverse(
+                'juntagrico-pulse:results-individual', kwargs={'survey_id': survey.pk}
+            )
+        )
         self.assertContains(response, '<td>0</td>', html=True)
-        self.assertContains(response, '<td>0 + 1 Kinder <br> Gemüse 50% · Eier 100%</td>', html=True)
+        self.assertContains(
+            response, '<td>0 + 1 Kinder <br> Gemüse 50% · Eier 100%</td>', html=True
+        )
 
     def test_survey_results_empty(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.CLOSED)
@@ -969,15 +1366,16 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         response = self.assertGet(url_results)
         self.assertContains(response, 'Noch keine Ergebnisse.')
         self.assertIsNone(response.context['participation_summary']['average'])
-        self.assertIn(f'Durchschnitt pro {Config.vocabulary("subscription")}/Einzelperson: —', page_text(response))
+        self.assertIn(
+            f'Durchschnitt pro {Config.vocabulary("subscription")}/Einzelperson: —',
+            page_text(response),
+        )
 
         url_individual = reverse(
             'juntagrico-pulse:results-individual', kwargs={'survey_id': survey.pk}
         )
         response_ind = self.assertGet(url_individual)
-        self.assertContains(
-            response_ind, 'Für diese Umfrage sind keine'
-        )
+        self.assertContains(response_ind, 'Für diese Umfrage sind keine')
 
     def test_require_survey_completion_middleware(self):
         rf = RequestFactory()
@@ -1012,7 +1410,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         SurveyResult.objects.create_with_members(survey, [self.member])
         res_redirect = middleware(req_page)
         self.assertEqual(res_redirect.status_code, 302)
-        expected_redirect = f"{reverse('juntagrico-pulse:fill', args=[survey.pk])}?next=%2Fmy%2Fprofile"
+        expected_redirect = (
+            f'{reverse("juntagrico-pulse:fill", args=[survey.pk])}?next=%2Fmy%2Fprofile'
+        )
         self.assertEqual(res_redirect.url, expected_redirect)
 
     def test_show_pulse_menu_tag_and_menu_rendering(self):
@@ -1026,7 +1426,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         self.assertEqual(len(context_data['survey_results']), 1)
 
         # Render menu template
-        template = Template('{% load juntagrico_pulse.menu %}{% show_pulse_menu request %}')
+        template = Template(
+            '{% load juntagrico_pulse.menu %}{% show_pulse_menu request %}'
+        )
         rendered = template.render(Context({'request': request}))
         self.assertIn(f'/pulse/{survey.pk}/fill/', rendered)
         self.assertIn('Umfrage 2026', rendered)
@@ -1065,7 +1467,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             {
                 'survey': survey,
                 'form': SurveyForm(instance=survey),
-                'product_formset': SurveyProductFormSet(instance=survey, prefix='products'),
+                'product_formset': SurveyProductFormSet(
+                    instance=survey, prefix='products'
+                ),
                 'results': [],
                 'excluded': [],
                 'error': 'Review error occurred',
@@ -1108,7 +1512,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         result1.children_eating_product = 1
         result1.comments = 'Test comment'
         result1.save()
-        SurveyProductCoverage.objects.create(result=result1, product=self.create_product(survey), percent=20)
+        SurveyProductCoverage.objects.create(
+            result=result1, product=self.create_product(survey), percent=20
+        )
 
         SurveyResult.objects.create(survey=survey)
 
@@ -1123,20 +1529,39 @@ class JuntagricoPulseTest(JuntagricoTestCase):
 
         # products can only be changed in drafts
         inline = SurveyProductInline(Survey, admin.site)
-        request.user.is_superuser = True  # has the model permissions, so only the status decides
-        for status, allowed in ((Survey.Status.DRAFT, True), (Survey.Status.PUBLISHED, False),
-                                (Survey.Status.CLOSED, False)):
+        request.user.is_superuser = (
+            True  # has the model permissions, so only the status decides
+        )
+        for status, allowed in (
+            (Survey.Status.DRAFT, True),
+            (Survey.Status.PUBLISHED, False),
+            (Survey.Status.CLOSED, False),
+        ):
             survey_obj.status = status
-            self.assertEqual(inline.has_add_permission(request, survey_obj), allowed, status)
-            self.assertEqual(inline.has_change_permission(request, survey_obj), allowed, status)
-            self.assertEqual(inline.has_delete_permission(request, survey_obj), allowed, status)
+            self.assertEqual(
+                inline.has_add_permission(request, survey_obj), allowed, status
+            )
+            self.assertEqual(
+                inline.has_change_permission(request, survey_obj), allowed, status
+            )
+            self.assertEqual(
+                inline.has_delete_permission(request, survey_obj), allowed, status
+            )
         request.user.is_superuser = False
-        self.assertIs(inline.get_formset(request, survey_obj).form._meta.model, SurveyProduct)
-        self.assertTrue(issubclass(inline.get_formset(request, survey_obj), BaseSurveyProductFormSet))
+        self.assertIs(
+            inline.get_formset(request, survey_obj).form._meta.model, SurveyProduct
+        )
+        self.assertTrue(
+            issubclass(
+                inline.get_formset(request, survey_obj), BaseSurveyProductFormSet
+            )
+        )
         self.member.user.is_superuser = True
         self.member.user.is_staff = True
         self.member.user.save()
-        self.assertGet(reverse('admin:juntagrico_pulse_survey_change', args=[survey.pk]))
+        self.assertGet(
+            reverse('admin:juntagrico_pulse_survey_change', args=[survey.pk])
+        )
 
         # SurveyResultAdmin tests
         result_admin = SurveyResultAdmin(SurveyResult, admin.site)

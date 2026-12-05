@@ -90,7 +90,10 @@
                 <tbody>
                 {% for member in excluded %}
                     <tr>
-                        <td>{% include 'juntagrico/manage/member/snippets/display_linked.html' %}</td>
+                        <td>
+                            {% include 'juntagrico/manage/member/snippets/display_linked.html' %}
+                            <div class="d-none excluded-survey-member-id">{{ member.id }} </div>
+                        </td>
                         <td>
                             {% if member.subscription_current %}
                                 {{ member.subscription_current }}
@@ -128,8 +131,11 @@
             <tbody>
             {% for result in results %}
                 {% for member in result.members.all %}
-                    <tr>
-                        <td>{% include 'juntagrico/manage/member/snippets/display_linked.html' %}</td>
+                    <tr data-member-id="{{ member.id }}">
+                        <td>
+                            {% include 'juntagrico/manage/member/snippets/display_linked.html' %}
+                            <div class="d-none survey-member-id">{{ member.id }} </div>
+                        </td>
                         <td>
                             {% if result.subscription %}
                                 {{ result.subscription }}
@@ -163,5 +169,37 @@
 {% block datatable_constructor %}
     {{ block.super }}
 
-    let datatable2 = $("#filter-table-2").DataTable(config);
+    {% if excluded %}
+        let datatable2 = $("#filter-table-2").DataTable(config);
+    {% endif %}
+{% endblock %}
+
+{% block extrascripts %}
+    {{ block.super }}
+
+    <script type="text/javascript">
+        $(function() {
+            {% if results %}
+                let datatable = $("#filter-table").DataTable();
+                datatable.button().add(2, id_action_button(
+                    'Entfernen',
+                    '{% url 'juntagrico-pulse:remove_selected_members' survey.id %}',
+                    '{% csrf_token %}',
+                    '.survey-member-id', 'member_ids'
+                ));
+                datatable.draw();
+            {% endif %}
+
+            {% if excluded %}
+                let datatable2 = $("#filter-table-2").DataTable();
+                datatable2.button().add(2, id_action_button(
+                    'Hinzufügen',
+                    '{% url 'juntagrico-pulse:add_selected_members' survey.id %}',
+                    '{% csrf_token %}',
+                    '.excluded-survey-member-id', 'member_ids'
+                ));
+                datatable2.draw();
+            {% endif %}
+        });
+    </script>
 {% endblock %}
