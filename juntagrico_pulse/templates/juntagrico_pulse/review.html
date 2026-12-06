@@ -95,8 +95,8 @@
                             <div class="d-none excluded-survey-member-id">{{ member.id }} </div>
                         </td>
                         <td>
-                            {% if member.subscription_current %}
-                                {{ member.subscription_current }}
+                            {% if member.survey_subscription %}
+                                {{ member.survey_subscription }}
                             {% else %}
                                 <span class="text-muted">Keines</span>
                             {% endif %}
@@ -131,7 +131,7 @@
             <tbody>
             {% for result in results %}
                 {% for member in result.members.all %}
-                    <tr data-member-id="{{ member.id }}">
+                    <tr>
                         <td>
                             {% include 'juntagrico/manage/member/snippets/display_linked.html' %}
                             <div class="d-none survey-member-id">{{ member.id }} </div>
@@ -185,7 +185,11 @@
                     'Entfernen',
                     '{% url 'juntagrico-pulse:remove_selected_members' survey.id %}',
                     '{% csrf_token %}',
-                    '.survey-member-id', 'member_ids'
+                    '.survey-member-id', 'member_ids',
+                    [
+                        '1 {{ vocabulary.member|escapejs }} aus der Umfrage entfernen? Bereits eingereichte Antworten können dabei verloren gehen.',
+                        '{count} {{ vocabulary.member_pl|escapejs }} aus der Umfrage entfernen? Bereits eingereichte Antworten können dabei verloren gehen.'
+                    ]
                 ));
                 datatable.draw();
             {% endif %}
@@ -196,7 +200,11 @@
                     'Hinzufügen',
                     '{% url 'juntagrico-pulse:add_selected_members' survey.id %}',
                     '{% csrf_token %}',
-                    '.excluded-survey-member-id', 'member_ids'
+                    '.excluded-survey-member-id', 'member_ids',
+                    [
+                        '1 {{ vocabulary.member|escapejs }} zur Umfrage hinzufügen?',
+                        '{count} {{ vocabulary.member_pl|escapejs }} zur Umfrage hinzufügen?'
+                    ]
                 ));
                 datatable2.draw();
             {% endif %}

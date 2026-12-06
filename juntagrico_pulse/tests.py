@@ -313,11 +313,10 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         response = self.assertGet(
             reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
         )
-        self.assertContains(response, f'data-member-id="{self.member2.pk}"')
         self.assertContains(response, 'id_action_button(')
-        self.assertContains(response, "'.survey-member-id', 'member_ids'")
+        self.assertContains(response, "'.survey-member-id', 'member_ids',")
         self.assertContains(response, "'Hinzufügen',")
-        self.assertContains(response, "'.excluded-survey-member-id', 'member_ids'")
+        self.assertContains(response, "'.excluded-survey-member-id', 'member_ids',")
         self.assertContains(response, 'class="d-none excluded-survey-member-id"')
         self.assertContains(response, 'datatable.button().add(2, id_action_button(')
         self.assertContains(response, 'datatable2.button().add(2, id_action_button(')
@@ -686,6 +685,21 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             ).exists()
         )
 
+        # Adding the same member again (double submit) doesn't create a second result
+        self.assertPost(
+            reverse(
+                'juntagrico-pulse:add_member',
+                kwargs={'survey_id': survey.pk, 'member_id': self.member4.pk},
+            ),
+            code=302,
+        )
+        self.assertEqual(
+            SurveyResultMember.objects.filter(
+                result__survey=survey, member=self.member4
+            ).count(),
+            1,
+        )
+
         # Add active member with subscription
         self.assertPost(
             reverse(
@@ -697,6 +711,18 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         self.assertTrue(
             SurveyResult.objects.filter(survey=survey, subscription=self.sub).exists()
         )
+
+    def test_review_excluded_shows_survey_subscription(self):
+        survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
+        response = self.assertGet(
+            reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
+        )
+        excluded = {member.pk: member for member in response.context['excluded']}
+        # active subscription, waiting subscription, no subscription
+        self.assertEqual(excluded[self.member.pk].survey_subscription, self.sub)
+        self.assertEqual(excluded[self.member2.pk].survey_subscription, self.sub2)
+        self.assertIsNone(excluded[self.member4.pk].survey_subscription)
+        self.assertContains(response, str(self.sub2))
 
     def test_add_selected_survey_members(self):
         survey = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
@@ -717,7 +743,7 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             data={
                 'member_ids': (
                     f'{self.member.pk}_{self.member2.pk}_{self.member4.pk}_'
-                    f'{self.inactive_member.pk}'
+                    f'{self.inactive_member.pk}_99999999999999999999_{"9" * 5000}_abc'
                 ),
             },
             code=302,
@@ -739,6 +765,12 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         self.assertTrue(
             SurveyResult.objects.filter(
                 survey=survey, member_links__member=self.member4
+            ).exists()
+        )
+        # member of a waiting subscription is grouped under it, like in start_survey
+        self.assertTrue(
+            SurveyResult.objects.filter(
+                survey=survey, subscription=self.sub2, member_links__member=self.member2
             ).exists()
         )
         self.assertTrue(SurveyResult.objects.filter(pk=other_result.pk).exists())

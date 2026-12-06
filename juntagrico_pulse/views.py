@@ -5,7 +5,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Avg, Count, F, FloatField, Q, Sum
+from django.db.models import Avg, Count, F, FloatField, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http.response import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -92,6 +92,8 @@ def start_survey(request):
             for waiting_subscription in (
                 Subscription.objects
                 .exclude(activation_date__lte=today)
+                # same order as _with_survey_subscriptions, for members in several waiting subscriptions
+                .order_by('pk')
                 .prefetch_related('members')
                 .iterator(chunk_size=100)
             ):
@@ -165,7 +167,13 @@ def review_survey(request, survey_id):
         .order_by('subscription_id', 'id')
     )
 
-    excluded = Member.objects.active().exclude(covered_survey_results__survey=survey)
+    excluded = list(
+        _with_survey_subscriptions(
+            Member.objects.active().exclude(covered_survey_results__survey=survey)
+        )
+    )
+    for member in excluded:
+        member.survey_subscription = _survey_subscription(member)
     submitted_count = results.filter(submitted_at__isnull=False).count()
 
     # number of results each saved product is asked in, to check the configuration before publishing
@@ -195,7 +203,7 @@ def add_survey_member(request, survey_id, member_id):
 
     with transaction.atomic():
         member = get_object_or_404(
-            Member.objects.select_for_update(),
+            _with_survey_subscriptions(Member.objects.select_for_update()),
             pk=member_id,
         )
         if member.inactive:
@@ -206,36 +214,83 @@ def add_survey_member(request, survey_id, member_id):
     return redirect('juntagrico-pulse:review', survey_id=survey.pk)
 
 
+def _with_survey_subscriptions(members):
+    """Prefetch what _survey_subscription needs."""
+    return members.prefetch_related(
+        # picked up by Member.subscription_current, like in Member.objects.prefetch_for_list()
+        Prefetch(
+            'subscriptions',
+            queryset=Subscription.objects.joined(),
+            to_attr='current_subscription',
+        ),
+        # the waiting subscriptions start_survey groups members under
+        Prefetch(
+            'subscriptions',
+            queryset=Subscription.objects.exclude(
+                activation_date__lte=datetime.date.today()
+            ).order_by('pk'),
+            to_attr='waiting_subscriptions',
+        ),
+    )
+
+
+def _survey_subscription(member):
+    """
+    The subscription whose result the member belongs to, grouped like in start_survey:
+    the active subscription, else a waiting one. member must come from _with_survey_subscriptions().
+    """
+    if member.subscription_current is not None:
+        return member.subscription_current
+    return next(iter(member.waiting_subscriptions), None)
+
+
 def _add_member_to_survey(survey, member):
-    current_subscription = member.subscription_current
-    if current_subscription is not None:
-        result, _ = SurveyResult.objects.get_or_create(
-            survey=survey, subscription=current_subscription
+    """Add the member to the survey unless it is covered already. The member row must be locked."""
+    # checked after locking the member, so double submits and stale pages don't cover a member twice
+    if SurveyResultMember.objects.filter(result__survey=survey, member=member).exists():
+        return
+    subscription = _survey_subscription(member)
+    if subscription is not None:
+        # lock the result so a concurrent remove can't delete it before the member is linked.
+        # get_or_create handles a concurrent create of the same result.
+        result, _ = SurveyResult.objects.select_for_update().get_or_create(
+            survey=survey, subscription=subscription
         )
     else:
         result = SurveyResult.objects.create(survey=survey)
-    SurveyResultMember.objects.update_or_create(result=result, member=member)
+    SurveyResultMember.objects.create(result=result, member=member)
+
+
+# largest value of the Member primary key column (BigAutoField)
+_MAX_PK = 2**63 - 1
+
+
+def _parse_member_ids(request):
+    """Member ids sent by id_action_button, joined with '_'. Invalid values are ignored."""
+    return [
+        int(member_id)
+        for value in request.POST.getlist('member_ids')
+        for member_id in value.split('_')
+        # check the length first: int() refuses strings of more than 4300 digits
+        if member_id.isdecimal() and len(member_id) <= 19 and int(member_id) <= _MAX_PK
+    ]
 
 
 @permission_required('juntagrico_pulse.change_survey')
 @require_POST
 def add_selected_survey_members(request, survey_id):
     survey = get_draft(survey_id)
-    member_ids = [
-        member_id
-        for value in request.POST.getlist('member_ids')
-        for member_id in value.split('_')
-        if member_id.isdecimal()
-    ]
+    member_ids = _parse_member_ids(request)
 
     if member_ids:
         with transaction.atomic():
-            members = (
+            members = _with_survey_subscriptions(
+                # lock in a fixed order so concurrent bulk adds can't deadlock
                 Member.objects
                 .active()
                 .select_for_update()
                 .filter(pk__in=member_ids)
-                .exclude(covered_survey_results__survey=survey)
+                .order_by('pk')
             )
             for member in members:
                 _add_member_to_survey(survey, member)
@@ -271,21 +326,23 @@ def remove_survey_member(request, survey_id, result_id, member_id):
 @require_POST
 def remove_selected_survey_members(request, survey_id):
     survey = get_draft(survey_id)
-    member_ids = [
-        member_id
-        for value in request.POST.getlist('member_ids')
-        for member_id in value.split('_')
-        if member_id.isdecimal()
-    ]
+    member_ids = _parse_member_ids(request)
 
     if member_ids:
         with transaction.atomic():
-            member_links = SurveyResultMember.objects.select_for_update().filter(
+            member_links = SurveyResultMember.objects.filter(
                 result__survey=survey,
                 member_id__in=member_ids,
             )
-            result_ids = list(member_links.values_list('result_id', flat=True))
-            member_links.delete()
+            result_ids = set(member_links.values_list('result_id', flat=True))
+            # lock the results first, like remove_survey_member and _add_member_to_survey,
+            # so no member is added to a result while it is deleted
+            list(
+                SurveyResult.objects.select_for_update()
+                .filter(pk__in=result_ids)
+                .order_by('pk')
+            )
+            member_links.filter(result_id__in=result_ids).delete()
             SurveyResult.objects.filter(
                 pk__in=result_ids,
                 member_links__isnull=True,
