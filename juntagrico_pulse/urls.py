@@ -2,7 +2,7 @@ from django.urls import path
 
 from . import views
 
-app_name = "juntagrico-pulse"
+app_name = 'juntagrico-pulse'
 
 urlpatterns = [
     path('', views.survey_overview, name='overview'),
@@ -14,6 +14,16 @@ urlpatterns = [
         name='add_member',
     ),
     path(
+        '<int:survey_id>/members/add/',
+        views.add_selected_survey_members,
+        name='add_selected_members',
+    ),
+    path(
+        '<int:survey_id>/members/remove/',
+        views.remove_selected_survey_members,
+        name='remove_selected_members',
+    ),
+    path(
         '<int:survey_id>/results/<int:result_id>/members/<int:member_id>/remove/',
         views.remove_survey_member,
         name='remove_member',
@@ -22,6 +32,10 @@ urlpatterns = [
     path('<int:survey_id>/draft/', views.draft_survey, name='draft'),
     path('<int:survey_id>/fill/', views.fill_survey, name='fill'),
     path('<int:survey_id>/results/', views.survey_results, name='results'),
-    path('<int:survey_id>/results/individual/', views.survey_individual_results, name='results-individual'),
+    path(
+        '<int:survey_id>/results/individual/',
+        views.survey_individual_results,
+        name='results-individual',
+    ),
     path('<int:survey_id>/close/', views.close_survey, name='close'),
 ]

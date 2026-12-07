@@ -5,7 +5,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Avg, Count, F, FloatField, Q, Sum
+from django.db.models import Avg, Count, F, FloatField, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http.response import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -28,7 +28,9 @@ DISTRIBUTION_CAP = 10
 
 def results_asking(results, products):
     """Results whose subscription has an active part of a bundle of any of the products."""
-    parts = SubscriptionPart.objects.filter(q_isactive(), type__bundle__survey_products__in=products)
+    parts = SubscriptionPart.objects.filter(
+        q_isactive(), type__bundle__survey_products__in=products
+    )
     return results.filter(subscription__parts__in=parts).distinct()
 
 
@@ -42,7 +44,9 @@ def reset_results_with_new_questions(survey):
             .exclude(product_coverages__product=product)
             .values_list('pk', flat=True)
         )
-    return SurveyResult.objects.filter(pk__in=affected).update(submitted_at=None, submitted_by=None)
+    return SurveyResult.objects.filter(pk__in=affected).update(
+        submitted_at=None, submitted_by=None
+    )
 
 
 @permission_required('juntagrico_pulse.view_survey')
@@ -72,7 +76,8 @@ def start_survey(request):
 
             # collect all active subscriptions first
             for subscription in (
-                Subscription.objects.active()
+                Subscription.objects
+                .active()
                 .prefetch_related('members')
                 .iterator(chunk_size=100)
             ):
@@ -85,19 +90,25 @@ def start_survey(request):
             # collect future subscriptions and all their members that aren't in an active subscription already
             today = datetime.date.today()
             for waiting_subscription in (
-                Subscription.objects.exclude(activation_date__lte=today)
+                Subscription.objects
+                .exclude(activation_date__lte=today)
+                # same order as _with_survey_subscriptions, for members in several waiting subscriptions
+                .order_by('pk')
                 .prefetch_related('members')
                 .iterator(chunk_size=100)
             ):
                 SurveyResult.objects.create_with_members(
                     survey=survey,
                     subscription=waiting_subscription,
-                    members=waiting_subscription.current_members.exclude(covered_survey_results__survey=survey),
+                    members=waiting_subscription.current_members.exclude(
+                        covered_survey_results__survey=survey
+                    ),
                 )
 
             # collect remaining active members without a subscription
             for member in (
-                Member.objects.active()
+                Member.objects
+                .active()
                 .exclude(covered_survey_results__survey=survey)
                 .iterator()
             ):
@@ -149,13 +160,20 @@ def review_survey(request, survey_id):
         return redirect('juntagrico-pulse:review', survey_id=survey.pk)
 
     results = (
-        SurveyResult.objects.filter(survey=survey)
+        SurveyResult.objects
+        .filter(survey=survey)
         .select_related('subscription')
         .prefetch_related('members')
         .order_by('subscription_id', 'id')
     )
 
-    excluded = Member.objects.active().exclude(covered_survey_results__survey=survey)
+    excluded = list(
+        _with_survey_subscriptions(
+            Member.objects.active().exclude(covered_survey_results__survey=survey)
+        )
+    )
+    for member in excluded:
+        member.survey_subscription = _survey_subscription(member)
     submitted_count = results.filter(submitted_at__isnull=False).count()
 
     # number of results each saved product is asked in, to check the configuration before publishing
@@ -185,18 +203,97 @@ def add_survey_member(request, survey_id, member_id):
 
     with transaction.atomic():
         member = get_object_or_404(
-            Member.objects.select_for_update(),
+            _with_survey_subscriptions(Member.objects.select_for_update()),
             pk=member_id,
         )
         if member.inactive:
             raise Http404()
 
-        current_subscription = member.subscription_current
-        if current_subscription is not None:
-            result, _ = SurveyResult.objects.get_or_create(survey=survey, subscription=member.subscription_current)
-        else:
-            result = SurveyResult.objects.create(survey=survey)
-        SurveyResultMember.objects.update_or_create(result=result, member=member)
+        _add_member_to_survey(survey, member)
+
+    return redirect('juntagrico-pulse:review', survey_id=survey.pk)
+
+
+def _with_survey_subscriptions(members):
+    """Prefetch what _survey_subscription needs."""
+    return members.prefetch_related(
+        # picked up by Member.subscription_current, like in Member.objects.prefetch_for_list()
+        Prefetch(
+            'subscriptions',
+            queryset=Subscription.objects.joined(),
+            to_attr='current_subscription',
+        ),
+        # the waiting subscriptions start_survey groups members under
+        Prefetch(
+            'subscriptions',
+            queryset=Subscription.objects.exclude(
+                activation_date__lte=datetime.date.today()
+            ).order_by('pk'),
+            to_attr='waiting_subscriptions',
+        ),
+    )
+
+
+def _survey_subscription(member):
+    """
+    The subscription whose result the member belongs to, grouped like in start_survey:
+    the active subscription, else a waiting one. member must come from _with_survey_subscriptions().
+    """
+    if member.subscription_current is not None:
+        return member.subscription_current
+    return next(iter(member.waiting_subscriptions), None)
+
+
+def _add_member_to_survey(survey, member):
+    """Add the member to the survey unless it is covered already. The member row must be locked."""
+    # checked after locking the member, so double submits and stale pages don't cover a member twice
+    if SurveyResultMember.objects.filter(result__survey=survey, member=member).exists():
+        return
+    subscription = _survey_subscription(member)
+    if subscription is not None:
+        # lock the result so a concurrent remove can't delete it before the member is linked.
+        # get_or_create handles a concurrent create of the same result.
+        result, _ = SurveyResult.objects.select_for_update().get_or_create(
+            survey=survey, subscription=subscription
+        )
+    else:
+        result = SurveyResult.objects.create(survey=survey)
+    SurveyResultMember.objects.create(result=result, member=member)
+
+
+# largest value of the Member primary key column (BigAutoField)
+_MAX_PK = 2**63 - 1
+
+
+def _parse_member_ids(request):
+    """Member ids sent by id_action_button, joined with '_'. Invalid values are ignored."""
+    return [
+        int(member_id)
+        for value in request.POST.getlist('member_ids')
+        for member_id in value.split('_')
+        # check the length first: int() refuses strings of more than 4300 digits
+        if member_id.isdecimal() and len(member_id) <= 19 and int(member_id) <= _MAX_PK
+    ]
+
+
+@permission_required('juntagrico_pulse.change_survey')
+@require_POST
+def add_selected_survey_members(request, survey_id):
+    survey = get_draft(survey_id)
+    member_ids = _parse_member_ids(request)
+
+    if member_ids:
+        with transaction.atomic():
+            members = _with_survey_subscriptions(
+                # lock in a fixed order so concurrent bulk adds can't deadlock
+                Member.objects
+                .active()
+                .select_for_update()
+                .filter(pk__in=member_ids)
+                .order_by('pk')
+            )
+            for member in members:
+                _add_member_to_survey(survey, member)
 
     return redirect('juntagrico-pulse:review', survey_id=survey.pk)
 
@@ -221,6 +318,35 @@ def remove_survey_member(request, survey_id, result_id, member_id):
 
         if not result.member_links.exists():
             result.delete()
+
+    return redirect('juntagrico-pulse:review', survey_id=survey.pk)
+
+
+@permission_required('juntagrico_pulse.change_survey')
+@require_POST
+def remove_selected_survey_members(request, survey_id):
+    survey = get_draft(survey_id)
+    member_ids = _parse_member_ids(request)
+
+    if member_ids:
+        with transaction.atomic():
+            member_links = SurveyResultMember.objects.filter(
+                result__survey=survey,
+                member_id__in=member_ids,
+            )
+            result_ids = set(member_links.values_list('result_id', flat=True))
+            # lock the results first, like remove_survey_member and _add_member_to_survey,
+            # so no member is added to a result while it is deleted
+            list(
+                SurveyResult.objects.select_for_update()
+                .filter(pk__in=result_ids)
+                .order_by('pk')
+            )
+            member_links.filter(result_id__in=result_ids).delete()
+            SurveyResult.objects.filter(
+                pk__in=result_ids,
+                member_links__isnull=True,
+            ).delete()
 
     return redirect('juntagrico-pulse:review', survey_id=survey.pk)
 
@@ -265,9 +391,9 @@ def draft_survey(request, survey_id):
             status=Survey.Status.PUBLISHED,
         )
         survey.status = Survey.Status.DRAFT
-        survey.save(update_fields=["status"])
+        survey.save(update_fields=['status'])
 
-    return redirect("juntagrico-pulse:review", survey_id=survey.pk)
+    return redirect('juntagrico-pulse:review', survey_id=survey.pk)
 
 
 @login_required
@@ -348,28 +474,28 @@ def survey_results(request, survey_id):
 
     stats = results.aggregate(
         completed_subscriptions=Count(
-            "pk",
+            'pk',
             filter=Q(
                 subscription__isnull=False,
                 submitted_at__isnull=False,
             ),
         ),
         pending_subscriptions=Count(
-            "pk",
+            'pk',
             filter=Q(
                 subscription__isnull=False,
                 submitted_at__isnull=True,
             ),
         ),
         completed_members=Count(
-            "pk",
+            'pk',
             filter=Q(
                 subscription__isnull=True,
                 submitted_at__isnull=False,
             ),
         ),
         pending_members=Count(
-            "pk",
+            'pk',
             filter=Q(
                 subscription__isnull=True,
                 submitted_at__isnull=True,
@@ -381,8 +507,8 @@ def survey_results(request, survey_id):
     stats['pending'] = stats['pending_subscriptions'] + stats['pending_members']
 
     participation_summary = completed.aggregate(
-        total=Sum("participation_level"),
-        average=Avg("participation_level"),
+        total=Sum('participation_level'),
+        average=Avg('participation_level'),
     )
 
     people_summary = completed.aggregate(
@@ -409,11 +535,14 @@ def survey_results(request, survey_id):
     )
     for product in products:
         product.adults = product.people - product.children
-        product.average_percent = product.fed_people / product.people * 100 if product.people else None
+        product.average_percent = (
+            product.fed_people / product.people * 100 if product.people else None
+        )
 
     counts = {
         row['participation_level']: row['count']
-        for row in completed.exclude(participation_level=None)
+        for row in completed
+        .exclude(participation_level=None)
         .values('participation_level')
         .annotate(count=Count('id'))
     }
@@ -428,9 +557,14 @@ def survey_results(request, survey_id):
             }
             for value in range(min(max(counts), DISTRIBUTION_CAP - 1) + 1)
         ]
-        over_cap = sum(count for value, count in counts.items() if value >= DISTRIBUTION_CAP)
+        over_cap = sum(
+            count for value, count in counts.items() if value >= DISTRIBUTION_CAP
+        )
         if over_cap:
-            distribution.append({'participation_level': f'{DISTRIBUTION_CAP}+', 'count': over_cap})
+            distribution.append({
+                'participation_level': f'{DISTRIBUTION_CAP}+',
+                'count': over_cap,
+            })
 
     return render(
         request,
@@ -454,15 +588,20 @@ def survey_individual_results(request, survey_id):
     )
 
     results = (
-        SurveyResult.objects.filter(survey=survey)
+        SurveyResult.objects
+        .filter(survey=survey)
         .select_related('subscription', 'submitted_by')
         .prefetch_related('members', 'product_coverages__product')
     )
 
-    return render(request, "juntagrico_pulse/individual_results.html", {
-        "survey": survey,
-        "results": results,
-    })
+    return render(
+        request,
+        'juntagrico_pulse/individual_results.html',
+        {
+            'survey': survey,
+            'results': results,
+        },
+    )
 
 
 @permission_required('juntagrico_pulse.change_survey')
@@ -475,6 +614,6 @@ def close_survey(request, survey_id):
             status=Survey.Status.PUBLISHED,
         )
         survey.status = Survey.Status.CLOSED
-        survey.save(update_fields=["status"])
+        survey.save(update_fields=['status'])
 
-    return redirect("juntagrico-pulse:results", survey_id=survey.pk)
+    return redirect('juntagrico-pulse:results', survey_id=survey.pk)
