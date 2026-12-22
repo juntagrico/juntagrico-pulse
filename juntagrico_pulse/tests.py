@@ -383,6 +383,94 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             SurveyResultMember.objects.filter(result__survey=survey, member=deactivated).exists()
         )
 
+    def test_start_survey_reference_date_is_deactivation_date(self):
+        # the subscription and its members' leave date both count the deactivation date as their last day
+        reference_date = datetime.date.today() - datetime.timedelta(60)
+        ending_sub = self.create_sub(
+            self.depot,
+            self.sub_type,
+            reference_date - datetime.timedelta(30),
+            deactivation_date=reference_date,
+        )
+        member = self.create_member('ending@email.org')
+        SubscriptionMembership.objects.create(
+            member=member,
+            subscription=ending_sub,
+            join_date=reference_date - datetime.timedelta(30),
+            leave_date=reference_date,
+        )
+        self.assertPost(
+            reverse('juntagrico-pulse:start'),
+            data={'year': 2025, 'reference_date': reference_date.isoformat()},
+            code=302,
+        )
+        survey = Survey.objects.get(year=2025)
+        self.assertEqual(
+            set(SurveyResult.objects.get(survey=survey, subscription=ending_sub).members.all()),
+            {member},
+        )
+
+        # the review page groups the member under the same subscription
+        SurveyResultMember.objects.filter(result__survey=survey, member=member).delete()
+        response = self.assertGet(
+            reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
+        )
+        excluded = {excluded.pk: excluded for excluded in response.context['excluded']}
+        self.assertEqual(excluded[member.pk].survey_subscription, ending_sub)
+
+    def test_start_survey_waiting_subscriptions_after_one_another(self):
+        # waiting on the reference date: first in a subscription that ended since, now in another one
+        reference_date = datetime.date.today() - datetime.timedelta(200)
+        ended_sub = self.create_sub(
+            self.depot,
+            self.sub_type,
+            reference_date + datetime.timedelta(30),
+            deactivation_date=reference_date + datetime.timedelta(100),
+        )
+        current_sub = self.create_sub(
+            self.depot, self.sub_type, reference_date + datetime.timedelta(101)
+        )
+        member = self.create_member('moved@email.org')
+        SubscriptionMembership.objects.create(
+            member=member,
+            subscription=ended_sub,
+            join_date=reference_date + datetime.timedelta(30),
+            leave_date=reference_date + datetime.timedelta(100),
+        )
+        SubscriptionMembership.objects.create(
+            member=member,
+            subscription=current_sub,
+            join_date=reference_date + datetime.timedelta(101),
+        )
+        self.assertPost(
+            reverse('juntagrico-pulse:start'),
+            data={'year': 2025, 'reference_date': reference_date.isoformat()},
+            code=302,
+        )
+        survey = Survey.objects.get(year=2025)
+        self.assertEqual(
+            set(SurveyResult.objects.get(survey=survey, subscription=current_sub).members.all()),
+            {member},
+        )
+        self.assertFalse(SurveyResult.objects.filter(survey=survey, subscription=ended_sub).exists())
+
+        # the review page groups the member under the same subscription
+        SurveyResultMember.objects.filter(result__survey=survey, member=member).delete()
+        response = self.assertGet(
+            reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
+        )
+        excluded = {excluded.pk: excluded for excluded in response.context['excluded']}
+        self.assertEqual(excluded[member.pk].survey_subscription, current_sub)
+
+    def test_start_survey_future_reference_date(self):
+        response = self.assertPost(
+            reverse('juntagrico-pulse:start'),
+            data={'year': 2027, 'reference_date': (datetime.date.today() + datetime.timedelta(1)).isoformat()},
+            code=200,
+        )
+        self.assertIn('reference_date', response.context['form'].errors)
+        self.assertFalse(Survey.objects.filter(year=2027).exists())
+
     def test_result_products_on_reference_date(self):
         reference_date = datetime.date.today() - datetime.timedelta(60)
         past_sub, new_sub, *_ = self.set_up_past_subscriptions(reference_date)

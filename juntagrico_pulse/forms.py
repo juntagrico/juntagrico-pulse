@@ -38,7 +38,12 @@ class SurveyForm(forms.ModelForm):
 
     def clean_reference_date(self):
         # an empty reference date means today, like the model default
-        return self.cleaned_data['reference_date'] or datetime.date.today()
+        today = datetime.date.today()
+        reference_date = self.cleaned_data['reference_date'] or today
+        if reference_date > today:
+            # the results are built from what is active on the reference date, which isn't known for future dates
+            raise forms.ValidationError('Der Stichtag darf nicht in der Zukunft liegen.')
+        return reference_date
 
 
 class SurveyProductForm(forms.ModelForm):

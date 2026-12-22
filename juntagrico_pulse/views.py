@@ -15,7 +15,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from juntagrico.config import Config
 
 from juntagrico.entity.subs import SubscriptionPart
-from juntagrico.models import Member, Subscription
+from juntagrico.models import Member, Subscription, SubscriptionMembership
 from juntagrico.util.temporal import get_business_date_range
 
 from .models import Survey, SurveyResult, SurveyResultMember, parts_active_on
@@ -30,6 +30,27 @@ def results_asking(results, products, on_date):
         type__bundle__survey_products__in=products
     )
     return results.filter(subscription__parts__in=parts).distinct()
+
+
+def _q_joined_on(on_date, prefix=''):
+    """
+    Memberships joined on on_date. Unlike core's joined(), the leave date counts as joined:
+    it is the last day of the membership, just like the deactivation date is for the subscription.
+    prefix is the path from the queried model to SubscriptionMembership.
+    """
+    return Q(**{f'{prefix}join_date__lte': on_date}) & (
+        Q(**{f'{prefix}leave_date__gte': on_date}) | Q(**{f'{prefix}leave_date__isnull': True})
+    )
+
+
+def _q_still_joining(prefix=''):
+    """
+    Memberships that haven't ended today, like core's joining().
+    A member can be in several waiting subscriptions after one another, this picks the current one.
+    prefix as in _q_joined_on().
+    """
+    today = datetime.date.today()
+    return Q(**{f'{prefix}leave_date__gt': today}) | Q(**{f'{prefix}leave_date__isnull': True})
 
 
 def _survey_members(survey):
@@ -84,12 +105,16 @@ def start_survey(request):
                     survey=survey,
                     subscription=subscription,
                     members=list(
-                        subscription.members.joined(reference_date).active(reference_date).active()
+                        subscription.members
+                        # one filter() call, so it applies to the membership in this subscription
+                        .filter(_q_joined_on(reference_date, 'subscriptionmembership__'))
+                        .active(reference_date)
+                        .active()
                     ),
                 )
 
             # collect subscriptions waiting on the reference date
-            # and all their members that aren't in an active subscription already
+            # and all their members that are still in it and aren't in an active subscription already
             for waiting_subscription in (
                 Subscription.objects
                 .exclude(activation_date__lte=reference_date)
@@ -102,7 +127,7 @@ def start_survey(request):
                     subscription=waiting_subscription,
                     members=list(
                         waiting_subscription.members
-                        .joining(reference_date)
+                        .filter(_q_still_joining('subscriptionmembership__'))
                         .active()
                         .exclude(covered_survey_results__survey=survey)
                     ),
@@ -220,20 +245,23 @@ def add_survey_member(request, survey_id, member_id):
 
 def _with_survey_subscriptions(members, on_date):
     """Prefetch what _survey_subscription needs, for the survey's reference date on_date."""
+    # filter the memberships themselves: filtering subscriptions by membership dates
+    # could match the membership of another member of the same subscription
+    memberships = SubscriptionMembership.objects.select_related('subscription')
     return members.prefetch_related(
-        # picked up by Member.subscription_current, like in Member.objects.prefetch_for_list()
+        # the subscription joined on the reference date, which start_survey groups members under first
         Prefetch(
-            'subscriptions',
-            queryset=Subscription.objects.joined(on_date),
-            to_attr='current_subscription',
+            'subscriptionmembership_set',
+            queryset=memberships.filter(_q_joined_on(on_date)),
+            to_attr='survey_joined_memberships',
         ),
-        # the waiting subscriptions start_survey groups members under
+        # else the waiting subscriptions, in the same order as in start_survey
         Prefetch(
-            'subscriptions',
-            queryset=Subscription.objects.exclude(
-                activation_date__lte=on_date
-            ).order_by('pk'),
-            to_attr='waiting_subscriptions',
+            'subscriptionmembership_set',
+            queryset=memberships.filter(_q_still_joining()).exclude(
+                subscription__activation_date__lte=on_date
+            ).order_by('subscription__pk'),
+            to_attr='survey_waiting_memberships',
         ),
     )
 
@@ -244,9 +272,8 @@ def _survey_subscription(member):
     the subscription joined on the reference date, else a waiting one.
     member must come from _with_survey_subscriptions().
     """
-    if member.subscription_current is not None:
-        return member.subscription_current
-    return next(iter(member.waiting_subscriptions), None)
+    memberships = member.survey_joined_memberships or member.survey_waiting_memberships
+    return memberships[0].subscription if memberships else None
 
 
 def _add_member_to_survey(survey, member):

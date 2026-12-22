@@ -8,7 +8,9 @@ def set_reference_date(apps, schema_editor):
     # existing surveys were built from the subscriptions active when they were created
     Survey = apps.get_model('juntagrico_pulse', 'Survey')
     for survey in Survey.objects.all():
-        survey.reference_date = timezone.localdate(survey.created_at)
+        created_at = survey.created_at
+        # created_at is naive when USE_TZ is off, and localdate() refuses naive datetimes
+        survey.reference_date = created_at.date() if timezone.is_naive(created_at) else timezone.localdate(created_at)
         survey.save(update_fields=['reference_date'])
 
 
