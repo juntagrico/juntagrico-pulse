@@ -1,9 +1,16 @@
+import datetime
+
 from django.core.validators import MinValueValidator, MaxValueValidator, StepValueValidator
 from django.db import models
 from django.db.models import Q
-from juntagrico.util.models import q_isactive
 
 PERCENT_VALIDATORS = [MinValueValidator(5), MaxValueValidator(100), StepValueValidator(5)]
+
+
+def parts_active_on(parts, date):
+    """The subscription parts active on the date."""
+    # in_daterange exists in juntagrico 2.0 and 2.1, SubscriptionPartQuerySet.active(date) only in 2.1
+    return parts.in_daterange(date, date)
 
 
 class Survey(models.Model):
@@ -25,6 +32,11 @@ class Survey(models.Model):
         default=Status.DRAFT,
     )
     introduction = models.TextField('Einleitung', blank=True)
+    reference_date = models.DateField(
+        'Stichtag',
+        default=datetime.date.today,
+        help_text='Berücksichtigt werden Abos, Bestandteile und Mitglieder, die an diesem Tag aktiv sind.',
+    )
 
     def __str__(self):
         return f'Umfrage {self.year}'
@@ -33,7 +45,8 @@ class Survey(models.Model):
 class SurveyProduct(models.Model):
     """A product whose coverage is asked for in a survey.
 
-    The question is only asked for subscriptions with an active part of one of the selected bundles.
+    The question is only asked for subscriptions with a part of one of the selected bundles
+    that is active on the survey's reference date.
     """
     survey = models.ForeignKey(
         Survey,
@@ -133,12 +146,14 @@ class SurveyResult(models.Model):
         return self.submitted_at is not None
 
     def products(self):
-        """The survey products asked for: those with a bundle of an active part of the subscription."""
+        """
+        The survey products asked for:
+        those with a bundle of a part of the subscription that is active on the survey's reference date.
+        """
         if self.subscription_id is None:
             return SurveyProduct.objects.none()
-        return self.survey.products.filter(
-            bundles__types__subscription_parts__in=self.subscription.parts.filter(q_isactive())
-        ).distinct()
+        parts = parts_active_on(self.subscription.parts, self.survey.reference_date)
+        return self.survey.products.filter(bundles__types__subscription_parts__in=parts).distinct()
 
     def save(self, *args, **kwargs):
         if self.subscription_id is None:

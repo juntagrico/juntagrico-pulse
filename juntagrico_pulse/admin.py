@@ -52,12 +52,19 @@ class SurveyProductCoverageInline(admin.TabularInline):
 
 @admin.register(Survey)
 class SurveyAdmin(admin.ModelAdmin):
-    list_display = ('year', 'created_at', 'status', 'submitted_count', 'result_count')
+    list_display = ('year', 'reference_date', 'created_at', 'status', 'submitted_count', 'result_count')
     list_filter = ('year',)
     search_fields = ('year',)
     ordering = ('-year',)
     readonly_fields = ('created_at',)
     inlines = (SurveyProductInline,)
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly_fields = super().get_readonly_fields(request, obj)
+        if obj is not None:
+            # like on the review page: the results are built from the reference date when the survey is created
+            readonly_fields = (*readonly_fields, 'reference_date')
+        return readonly_fields
 
     def get_queryset(self, request):
         return (

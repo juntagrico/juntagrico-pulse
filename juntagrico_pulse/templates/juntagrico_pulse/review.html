@@ -20,6 +20,12 @@
         </form>
     </div>
 
+    <p>
+        Stichtag: {{ survey.reference_date|date:"d.m.Y" }}.
+        Berücksichtigt werden {{ vocabulary.subscription_pl }}, Bestandteile und {{ vocabulary.member_pl }},
+        die an diesem Tag aktiv sind.
+    </p>
+
     <form method="post">
         {% csrf_token %}
         {% crispy form %}
@@ -27,7 +33,7 @@
         <h3 class="mt-4">Produkte</h3>
         <p>
             Für jedes Produkt wird gefragt, wie viel des Bedarfs es abdeckt.
-            Die Frage erscheint nur für {{ vocabulary.subscription_pl }} mit einem aktiven Bestandteil
+            Die Frage erscheint nur für {{ vocabulary.subscription_pl }} mit einem am Stichtag aktiven Bestandteil
             aus einem der gewählten Pakete.
         </p>
         {% if submitted_count %}

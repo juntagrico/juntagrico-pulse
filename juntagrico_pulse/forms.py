@@ -1,3 +1,5 @@
+import datetime
+
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Submit
 from django import forms
@@ -10,13 +12,19 @@ from juntagrico_pulse.models import PERCENT_VALIDATORS, Survey, SurveyProduct, S
 class SurveyForm(forms.ModelForm):
     class Meta:
         model = Survey
-        fields = ['year', 'introduction']
+        fields = ['year', 'reference_date', 'introduction']
         widgets = {
+            'reference_date': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
             'introduction': RichTextWidget(field_settings='juntagrico-pulse'),
         }
 
     def __init__(self, *args, submit_text=None, form_tag=True, **kwargs):
         super().__init__(*args, **kwargs)
+        if self.instance.pk is not None:
+            # the results are built from the reference date when the survey is created
+            del self.fields['reference_date']
+        else:
+            self.fields['reference_date'].required = False
         self.helper = FormHelper()
         # without a form tag, the surrounding template renders the form tag and the submit button
         self.helper.form_tag = form_tag
@@ -27,6 +35,15 @@ class SurveyForm(forms.ModelForm):
                     submit_text or 'Speichern',
                 )
             )
+
+    def clean_reference_date(self):
+        # an empty reference date means today, like the model default
+        today = datetime.date.today()
+        reference_date = self.cleaned_data['reference_date'] or today
+        if reference_date > today:
+            # the results are built from what is active on the reference date, which isn't known for future dates
+            raise forms.ValidationError('Der Stichtag darf nicht in der Zukunft liegen.')
+        return reference_date
 
 
 class SurveyProductForm(forms.ModelForm):
@@ -41,7 +58,7 @@ class SurveyProductForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields['name'].help_text = 'Wird in der Frage als Produktname verwendet.'
         self.fields['bundles'].queryset = SubscriptionBundle.objects.select_related('category')
-        self.fields['bundles'].help_text = 'Die Frage wird nur bei aktiven Bestandteilen aus diesen Paketen gestellt.'
+        self.fields['bundles'].help_text = 'Die Frage wird nur bei am Stichtag aktiven Bestandteilen aus diesen Paketen gestellt.'
 
     def has_answers(self):
         # answers exist if the survey was published before it went back to draft

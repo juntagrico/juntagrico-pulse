@@ -14,6 +14,7 @@ from django.utils import timezone
 from django.utils.html import strip_tags
 
 from juntagrico.config import Config
+from juntagrico.entity.member import SubscriptionMembership
 from juntagrico.tests import JuntagricoTestCase
 from juntagrico_pulse.admin import SurveyAdmin, SurveyProductInline, SurveyResultAdmin
 from juntagrico_pulse.forms import (
@@ -31,7 +32,7 @@ from juntagrico_pulse.models import (
     SurveyResultMember,
 )
 from juntagrico_pulse.templatetags.juntagrico_pulse.menu import show_pulse_menu
-from juntagrico_pulse.views import get_draft
+from juntagrico_pulse.views import get_draft, results_asking
 
 
 def page_text(response):
@@ -295,6 +296,251 @@ class JuntagricoPulseTest(JuntagricoTestCase):
             code=200,
         )
         self.assertIn('year', response.context['form'].errors)
+
+    def set_up_past_subscriptions(self, reference_date):
+        """Subscriptions and members whose state changed between reference_date and today."""
+        today = datetime.date.today()
+        # active on the reference date, deactivated since
+        past_sub = self.create_sub(
+            self.depot,
+            self.sub_type,
+            reference_date - datetime.timedelta(30),
+            deactivation_date=today - datetime.timedelta(10),
+        )
+        # left the subscription after the reference date: still in it on that date
+        left_after = self.create_member('left_after@email.org')
+        SubscriptionMembership.objects.create(
+            member=left_after,
+            subscription=past_sub,
+            join_date=reference_date - datetime.timedelta(30),
+            leave_date=today - datetime.timedelta(10),
+        )
+        # left the subscription before the reference date: a member without a subscription on that date
+        left_before = self.create_member('left_before@email.org')
+        SubscriptionMembership.objects.create(
+            member=left_before,
+            subscription=past_sub,
+            join_date=reference_date - datetime.timedelta(30),
+            leave_date=reference_date - datetime.timedelta(1),
+        )
+        # deactivated after the reference date: not taking part anymore
+        deactivated = self.create_member(
+            'deactivated@email.org', deactivation_date=today - datetime.timedelta(5)
+        )
+        SubscriptionMembership.objects.create(
+            member=deactivated,
+            subscription=past_sub,
+            join_date=reference_date - datetime.timedelta(30),
+        )
+        # activated after the reference date: waiting on that date
+        new_sub = self.create_sub(
+            self.depot, self.sub_type, reference_date + datetime.timedelta(5)
+        )
+        joined_new = self.create_member('joined_new@email.org')
+        SubscriptionMembership.objects.create(
+            member=joined_new,
+            subscription=new_sub,
+            join_date=reference_date + datetime.timedelta(5),
+        )
+        return past_sub, new_sub, left_after, left_before, deactivated, joined_new
+
+    def test_start_survey_default_reference_date(self):
+        self.assertPost(
+            reverse('juntagrico-pulse:start'),
+            data={'year': 2026, 'reference_date': ''},
+            code=302,
+        )
+        self.assertEqual(
+            Survey.objects.get(year=2026).reference_date, datetime.date.today()
+        )
+
+    def test_start_survey_past_reference_date(self):
+        reference_date = datetime.date.today() - datetime.timedelta(60)
+        past_sub, new_sub, left_after, left_before, deactivated, joined_new = (
+            self.set_up_past_subscriptions(reference_date)
+        )
+        self.assertPost(
+            reverse('juntagrico-pulse:start'),
+            data={'year': 2025, 'reference_date': reference_date.isoformat()},
+            code=302,
+        )
+        survey = Survey.objects.get(year=2025)
+        self.assertEqual(survey.reference_date, reference_date)
+
+        def members_of(subscription):
+            return set(
+                SurveyResult.objects.get(survey=survey, subscription=subscription).members.all()
+            )
+
+        self.assertEqual(members_of(past_sub), {left_after})
+        self.assertEqual(members_of(new_sub), {joined_new})
+        self.assertTrue(
+            SurveyResult.objects.filter(
+                survey=survey, subscription=None, members=left_before
+            ).exists()
+        )
+        self.assertFalse(
+            SurveyResultMember.objects.filter(result__survey=survey, member=deactivated).exists()
+        )
+
+    def test_start_survey_reference_date_is_deactivation_date(self):
+        # the subscription and its members' leave date both count the deactivation date as their last day
+        reference_date = datetime.date.today() - datetime.timedelta(60)
+        ending_sub = self.create_sub(
+            self.depot,
+            self.sub_type,
+            reference_date - datetime.timedelta(30),
+            deactivation_date=reference_date,
+        )
+        member = self.create_member('ending@email.org')
+        SubscriptionMembership.objects.create(
+            member=member,
+            subscription=ending_sub,
+            join_date=reference_date - datetime.timedelta(30),
+            leave_date=reference_date,
+        )
+        self.assertPost(
+            reverse('juntagrico-pulse:start'),
+            data={'year': 2025, 'reference_date': reference_date.isoformat()},
+            code=302,
+        )
+        survey = Survey.objects.get(year=2025)
+        self.assertEqual(
+            set(SurveyResult.objects.get(survey=survey, subscription=ending_sub).members.all()),
+            {member},
+        )
+
+        # the review page groups the member under the same subscription
+        SurveyResultMember.objects.filter(result__survey=survey, member=member).delete()
+        response = self.assertGet(
+            reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
+        )
+        excluded = {excluded.pk: excluded for excluded in response.context['excluded']}
+        self.assertEqual(excluded[member.pk].survey_subscription, ending_sub)
+
+    def test_start_survey_waiting_subscriptions_after_one_another(self):
+        # waiting on the reference date: first in a subscription that ended since, now in another one
+        reference_date = datetime.date.today() - datetime.timedelta(200)
+        ended_sub = self.create_sub(
+            self.depot,
+            self.sub_type,
+            reference_date + datetime.timedelta(30),
+            deactivation_date=reference_date + datetime.timedelta(100),
+        )
+        current_sub = self.create_sub(
+            self.depot, self.sub_type, reference_date + datetime.timedelta(101)
+        )
+        member = self.create_member('moved@email.org')
+        SubscriptionMembership.objects.create(
+            member=member,
+            subscription=ended_sub,
+            join_date=reference_date + datetime.timedelta(30),
+            leave_date=reference_date + datetime.timedelta(100),
+        )
+        SubscriptionMembership.objects.create(
+            member=member,
+            subscription=current_sub,
+            join_date=reference_date + datetime.timedelta(101),
+        )
+        self.assertPost(
+            reverse('juntagrico-pulse:start'),
+            data={'year': 2025, 'reference_date': reference_date.isoformat()},
+            code=302,
+        )
+        survey = Survey.objects.get(year=2025)
+        self.assertEqual(
+            set(SurveyResult.objects.get(survey=survey, subscription=current_sub).members.all()),
+            {member},
+        )
+        self.assertFalse(SurveyResult.objects.filter(survey=survey, subscription=ended_sub).exists())
+
+        # the review page groups the member under the same subscription
+        SurveyResultMember.objects.filter(result__survey=survey, member=member).delete()
+        response = self.assertGet(
+            reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
+        )
+        excluded = {excluded.pk: excluded for excluded in response.context['excluded']}
+        self.assertEqual(excluded[member.pk].survey_subscription, current_sub)
+
+    def test_start_survey_future_reference_date(self):
+        response = self.assertPost(
+            reverse('juntagrico-pulse:start'),
+            data={'year': 2027, 'reference_date': (datetime.date.today() + datetime.timedelta(1)).isoformat()},
+            code=200,
+        )
+        self.assertIn('reference_date', response.context['form'].errors)
+        self.assertFalse(Survey.objects.filter(year=2027).exists())
+
+    def test_result_products_on_reference_date(self):
+        reference_date = datetime.date.today() - datetime.timedelta(60)
+        past_sub, new_sub, *_ = self.set_up_past_subscriptions(reference_date)
+        survey = Survey.objects.create(year=2025, reference_date=reference_date)
+        vegetables = self.create_product(survey)
+
+        # the part active on the reference date is asked, though it is deactivated today
+        past_result = SurveyResult.objects.create(survey=survey, subscription=past_sub)
+        self.assertEqual(list(past_result.products()), [vegetables])
+        # the part activated after the reference date isn't asked
+        new_result = SurveyResult.objects.create(survey=survey, subscription=new_sub)
+        self.assertEqual(list(new_result.products()), [])
+        self.assertEqual(
+            list(results_asking(survey.results.all(), [vegetables], reference_date)),
+            [past_result],
+        )
+
+    def test_review_reference_date(self):
+        reference_date = datetime.date.today() - datetime.timedelta(60)
+        past_sub, new_sub, left_after, left_before, deactivated, joined_new = (
+            self.set_up_past_subscriptions(reference_date)
+        )
+        survey = Survey.objects.create(
+            year=2025, status=Survey.Status.DRAFT, reference_date=reference_date
+        )
+        url = reverse('juntagrico-pulse:review', kwargs={'survey_id': survey.pk})
+
+        response = self.assertGet(url)
+        self.assertNotIn('reference_date', response.context['form'].fields)
+        self.assertIn(f'Stichtag: {reference_date:%d.%m.%Y}', page_text(response))
+        # excluded members are grouped by their subscriptions on the reference date
+        excluded = {member.pk: member for member in response.context['excluded']}
+        self.assertEqual(excluded[left_after.pk].survey_subscription, past_sub)
+        self.assertEqual(excluded[joined_new.pk].survey_subscription, new_sub)
+        self.assertIsNone(excluded[left_before.pk].survey_subscription)
+        self.assertNotIn(deactivated.pk, excluded)
+
+        # members deactivated since the reference date can't be added
+        self.assertPost(
+            reverse(
+                'juntagrico-pulse:add_member',
+                kwargs={'survey_id': survey.pk, 'member_id': deactivated.pk},
+            ),
+            code=404,
+        )
+        self.assertPost(
+            reverse(
+                'juntagrico-pulse:add_member',
+                kwargs={'survey_id': survey.pk, 'member_id': left_after.pk},
+            ),
+            code=302,
+        )
+        self.assertTrue(
+            SurveyResult.objects.filter(
+                survey=survey, subscription=past_sub, members=left_after
+            ).exists()
+        )
+
+        # the reference date can't be changed after creation
+        self.assertPost(
+            url,
+            data={
+                'year': 2025,
+                'reference_date': datetime.date.today().isoformat(),
+                **self.product_data(),
+            },
+            code=302,
+        )
+        survey.refresh_from_db()
+        self.assertEqual(survey.reference_date, reference_date)
 
     def test_get_draft_helper(self):
         survey_draft = Survey.objects.create(year=2026, status=Survey.Status.DRAFT)
@@ -877,7 +1123,7 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         )
         survey.refresh_from_db()
         self.assertEqual(survey.status, Survey.Status.PUBLISHED)
-        warning = 'Es werden keine Fragen zum Versorgungsgrad gestellt, weil kein Produkt zu einem aktiven Bestandteil passt.'
+        warning = 'Es werden keine Fragen zum Versorgungsgrad gestellt, weil kein Produkt zu einem am Stichtag aktiven Bestandteil passt.'
         self.assertEqual(
             [m.message for m in get_messages(result.wsgi_request)], [warning]
         )
@@ -1558,6 +1804,9 @@ class JuntagricoPulseTest(JuntagricoTestCase):
         survey_obj = qs.get(pk=survey.pk)
         self.assertEqual(survey_admin.submitted_count(survey_obj), 1)
         self.assertEqual(survey_admin.result_count(survey_obj), 2)
+        # the reference date can only be set on creation
+        self.assertIn('reference_date', survey_admin.get_readonly_fields(request, survey_obj))
+        self.assertNotIn('reference_date', survey_admin.get_readonly_fields(request))
 
         # products can only be changed in drafts
         inline = SurveyProductInline(Survey, admin.site)

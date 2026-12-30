@@ -7,7 +7,6 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Avg, Count, F, FloatField, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce
-from django.http.response import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import pluralize
 from django.utils import timezone
@@ -16,22 +15,47 @@ from django.views.decorators.http import require_http_methods, require_POST
 from juntagrico.config import Config
 
 from juntagrico.entity.subs import SubscriptionPart
-from juntagrico.models import Member, Subscription
-from juntagrico.util.models import q_isactive
+from juntagrico.models import Member, Subscription, SubscriptionMembership
 from juntagrico.util.temporal import get_business_date_range
 
-from .models import Survey, SurveyResult, SurveyResultMember
+from .models import Survey, SurveyResult, SurveyResultMember, parts_active_on
 from .forms import SurveyForm, SurveyProductFormSet, SurveyResponseForm
 
 DISTRIBUTION_CAP = 10
 
 
-def results_asking(results, products):
-    """Results whose subscription has an active part of a bundle of any of the products."""
-    parts = SubscriptionPart.objects.filter(
-        q_isactive(), type__bundle__survey_products__in=products
+def results_asking(results, products, on_date):
+    """Results whose subscription has a part active on on_date of a bundle of any of the products."""
+    parts = parts_active_on(SubscriptionPart.objects.all(), on_date).filter(
+        type__bundle__survey_products__in=products
     )
     return results.filter(subscription__parts__in=parts).distinct()
+
+
+def _q_joined_on(on_date, prefix=''):
+    """
+    Memberships joined on on_date. Unlike core's joined(), the leave date counts as joined:
+    it is the last day of the membership, just like the deactivation date is for the subscription.
+    prefix is the path from the queried model to SubscriptionMembership.
+    """
+    return Q(**{f'{prefix}join_date__lte': on_date}) & (
+        Q(**{f'{prefix}leave_date__gte': on_date}) | Q(**{f'{prefix}leave_date__isnull': True})
+    )
+
+
+def _q_still_joining(prefix=''):
+    """
+    Memberships that haven't ended today, like core's joining().
+    A member can be in several waiting subscriptions after one another, this picks the current one.
+    prefix as in _q_joined_on().
+    """
+    today = datetime.date.today()
+    return Q(**{f'{prefix}leave_date__gt': today}) | Q(**{f'{prefix}leave_date__isnull': True})
+
+
+def _survey_members(survey):
+    """Members that can take part in the survey: active on its reference date and still active today."""
+    return Member.objects.active(survey.reference_date).active()
 
 
 def reset_results_with_new_questions(survey):
@@ -40,7 +64,7 @@ def reset_results_with_new_questions(survey):
     affected = set()
     for product in survey.products.all():
         affected.update(
-            results_asking(submitted, [product])
+            results_asking(submitted, [product], survey.reference_date)
             .exclude(product_coverages__product=product)
             .values_list('pk', flat=True)
         )
@@ -73,42 +97,45 @@ def start_survey(request):
     if request.method == 'POST' and form.is_valid():
         with transaction.atomic():
             survey = form.save()
+            reference_date = survey.reference_date
 
-            # collect all active subscriptions first
-            for subscription in (
-                Subscription.objects
-                .active()
-                .prefetch_related('members')
-                .iterator(chunk_size=100)
-            ):
+            # collect all subscriptions active on the reference date first, with the members in them on that date
+            for subscription in Subscription.objects.active(reference_date).iterator(chunk_size=100):
                 SurveyResult.objects.create_with_members(
                     survey=survey,
                     subscription=subscription,
-                    members=subscription.current_members,
+                    members=list(
+                        subscription.members
+                        # one filter() call, so it applies to the membership in this subscription
+                        .filter(_q_joined_on(reference_date, 'subscriptionmembership__'))
+                        .active(reference_date)
+                        .active()
+                    ),
                 )
 
-            # collect future subscriptions and all their members that aren't in an active subscription already
-            today = datetime.date.today()
+            # collect subscriptions waiting on the reference date
+            # and all their members that are still in it and aren't in an active subscription already
             for waiting_subscription in (
                 Subscription.objects
-                .exclude(activation_date__lte=today)
+                .exclude(activation_date__lte=reference_date)
                 # same order as _with_survey_subscriptions, for members in several waiting subscriptions
                 .order_by('pk')
-                .prefetch_related('members')
                 .iterator(chunk_size=100)
             ):
                 SurveyResult.objects.create_with_members(
                     survey=survey,
                     subscription=waiting_subscription,
-                    members=waiting_subscription.current_members.exclude(
-                        covered_survey_results__survey=survey
+                    members=list(
+                        waiting_subscription.members
+                        .filter(_q_still_joining('subscriptionmembership__'))
+                        .active()
+                        .exclude(covered_survey_results__survey=survey)
                     ),
                 )
 
-            # collect remaining active members without a subscription
+            # collect remaining members without a subscription
             for member in (
-                Member.objects
-                .active()
+                _survey_members(survey)
                 .exclude(covered_survey_results__survey=survey)
                 .iterator()
             ):
@@ -169,7 +196,8 @@ def review_survey(request, survey_id):
 
     excluded = list(
         _with_survey_subscriptions(
-            Member.objects.active().exclude(covered_survey_results__survey=survey)
+            _survey_members(survey).exclude(covered_survey_results__survey=survey),
+            survey.reference_date,
         )
     )
     for member in excluded:
@@ -180,7 +208,7 @@ def review_survey(request, survey_id):
     for product_form in product_formset:
         product = product_form.instance
         if product.pk:
-            product_form.result_count = results_asking(results, [product]).count()
+            product_form.result_count = results_asking(results, [product], survey.reference_date).count()
 
     return render(
         request,
@@ -203,33 +231,37 @@ def add_survey_member(request, survey_id, member_id):
 
     with transaction.atomic():
         member = get_object_or_404(
-            _with_survey_subscriptions(Member.objects.select_for_update()),
+            _with_survey_subscriptions(
+                _survey_members(survey).select_for_update(),
+                survey.reference_date,
+            ),
             pk=member_id,
         )
-        if member.inactive:
-            raise Http404()
 
         _add_member_to_survey(survey, member)
 
     return redirect('juntagrico-pulse:review', survey_id=survey.pk)
 
 
-def _with_survey_subscriptions(members):
-    """Prefetch what _survey_subscription needs."""
+def _with_survey_subscriptions(members, on_date):
+    """Prefetch what _survey_subscription needs, for the survey's reference date on_date."""
+    # filter the memberships themselves: filtering subscriptions by membership dates
+    # could match the membership of another member of the same subscription
+    memberships = SubscriptionMembership.objects.select_related('subscription')
     return members.prefetch_related(
-        # picked up by Member.subscription_current, like in Member.objects.prefetch_for_list()
+        # the subscription joined on the reference date, which start_survey groups members under first
         Prefetch(
-            'subscriptions',
-            queryset=Subscription.objects.joined(),
-            to_attr='current_subscription',
+            'subscriptionmembership_set',
+            queryset=memberships.filter(_q_joined_on(on_date)),
+            to_attr='survey_joined_memberships',
         ),
-        # the waiting subscriptions start_survey groups members under
+        # else the waiting subscriptions, in the same order as in start_survey
         Prefetch(
-            'subscriptions',
-            queryset=Subscription.objects.exclude(
-                activation_date__lte=datetime.date.today()
-            ).order_by('pk'),
-            to_attr='waiting_subscriptions',
+            'subscriptionmembership_set',
+            queryset=memberships.filter(_q_still_joining()).exclude(
+                subscription__activation_date__lte=on_date
+            ).order_by('subscription__pk'),
+            to_attr='survey_waiting_memberships',
         ),
     )
 
@@ -237,11 +269,11 @@ def _with_survey_subscriptions(members):
 def _survey_subscription(member):
     """
     The subscription whose result the member belongs to, grouped like in start_survey:
-    the active subscription, else a waiting one. member must come from _with_survey_subscriptions().
+    the subscription joined on the reference date, else a waiting one.
+    member must come from _with_survey_subscriptions().
     """
-    if member.subscription_current is not None:
-        return member.subscription_current
-    return next(iter(member.waiting_subscriptions), None)
+    memberships = member.survey_joined_memberships or member.survey_waiting_memberships
+    return memberships[0].subscription if memberships else None
 
 
 def _add_member_to_survey(survey, member):
@@ -286,11 +318,11 @@ def add_selected_survey_members(request, survey_id):
         with transaction.atomic():
             members = _with_survey_subscriptions(
                 # lock in a fixed order so concurrent bulk adds can't deadlock
-                Member.objects
-                .active()
+                _survey_members(survey)
                 .select_for_update()
                 .filter(pk__in=member_ids)
-                .order_by('pk')
+                .order_by('pk'),
+                survey.reference_date,
             )
             for member in members:
                 _add_member_to_survey(survey, member)
@@ -371,11 +403,11 @@ def publish_survey(request, survey_id):
         survey.status = Survey.Status.PUBLISHED
         survey.save(update_fields=['status'])
 
-        if not results_asking(survey.results.all(), survey.products.all()).exists():
+        if not results_asking(survey.results.all(), survey.products.all(), survey.reference_date).exists():
             messages.warning(
                 request,
                 'Es werden keine Fragen zum Versorgungsgrad gestellt, '
-                'weil kein Produkt zu einem aktiven Bestandteil passt.',
+                'weil kein Produkt zu einem am Stichtag aktiven Bestandteil passt.',
             )
 
     return redirect('juntagrico-pulse:results', survey_id=survey.pk)

@@ -12,6 +12,7 @@
             <thead class="thead-light">
             <tr>
                 <th scope="col">Jahr</th>
+                <th scope="col">Stichtag</th>
                 <th scope="col">Status</th>
                 <th scope="col">Auszufüllen von</th>
                 <th scope="col">Erstellt am</th>
@@ -22,6 +23,7 @@
             {% for survey in surveys %}
                 <tr>
                     <td>{{ survey.year }}</td>
+                    <td>{{ survey.reference_date|date:"d.m.Y" }}</td>
                     <td>
                         {% if survey.status == "draft" %}
                             <span class="badge badge-secondary">Entwurf</span>
@@ -49,7 +51,7 @@
                 </tr>
             {% empty %}
                 <tr>
-                    <td colspan="5" class="text-center text-muted">
+                    <td colspan="6" class="text-center text-muted">
                         Noch keine Umfragen vorhanden.
                     </td>
                 </tr>
